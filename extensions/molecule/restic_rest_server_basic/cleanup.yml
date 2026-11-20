@@ -1,5 +1,5 @@
 ---
-# restic_rest_server/basic scenario - remove everything the scenario
+# restic_rest_server_basic scenario - remove everything the scenario
 # created, including the package. The role has no state=absent contract, so
 # this is explicit test teardown; it tolerates a fresh container because
 # cleanup runs first.

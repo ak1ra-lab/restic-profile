@@ -76,21 +76,22 @@ collections-install-local: ansible-collection-install
 ansible-lint: ansible-collection-install
     ANSIBLE_HOME="$PWD/.ansible" uv run ansible-lint
 
-# Run every Molecule scenario (nested scenarios need the recursive glob)
-molecule-test: ansible-collection-install
-    ANSIBLE_HOME="$PWD/.ansible" MOLECULE_GLOB='extensions/molecule/**/molecule.yml' uv run molecule test --all
+# Run every Molecule scenario. Scenarios are flat and each one owns its
+# containers; controller-only setup is handled by the dependency action.
+molecule-test:
+    ANSIBLE_HOME="$PWD/.ansible" uv run molecule test --all
 
-# Run one Molecule scenario, e.g. `just molecule-test-one restic_profile/basic`
-molecule-test-one scenario: ansible-collection-install
-    ANSIBLE_HOME="$PWD/.ansible" MOLECULE_GLOB='extensions/molecule/**/molecule.yml' uv run molecule test -s {{scenario}}
+# Run one Molecule scenario by name, e.g. `just molecule-test-one restic_profile_basic`
+molecule-test-one scenario:
+    ANSIBLE_HOME="$PWD/.ansible" uv run molecule test -s {{scenario}}
 
 # Syntax-check every scenario's converge playbook
-molecule-syntax: ansible-collection-install
-    ANSIBLE_HOME="$PWD/.ansible" MOLECULE_GLOB='extensions/molecule/**/molecule.yml' uv run molecule syntax --all
+molecule-syntax:
+    ANSIBLE_HOME="$PWD/.ansible" uv run molecule syntax --all
 
 # List the Molecule scenarios
 molecule-list:
-    MOLECULE_GLOB='extensions/molecule/**/molecule.yml' uv run molecule list
+    ANSIBLE_HOME="$PWD/.ansible" uv run molecule list
 
 # Backwards-compatible alias for the old collection build recipe
 ansible-collection-build: build-collection

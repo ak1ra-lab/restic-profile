@@ -1,5 +1,5 @@
 ---
-# restic_rest_server/basic scenario - install rest-server from the Debian
+# restic_rest_server_basic scenario - install rest-server from the Debian
 # package and expose it on a non-default port with a bcrypt htpasswd user.
 
 - name: converge restic_rest_server

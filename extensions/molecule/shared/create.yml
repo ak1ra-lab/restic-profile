@@ -1,12 +1,12 @@
 ---
-# default scenario - lifecycle manager for the shared test containers.
+# Create this scenario's containers.
 #
-# The containers are ordinary Ansible managed nodes: the inventory carries
-# the connection details (and image), this playbook instantiates them on the
-# configured runtime (MOLECULE_CONTAINER_RUNTIME - see
-# inventory/group_vars/test_resources.yml).
+# The inventory (extensions/molecule/inventory/) defines the supported images.
+# group_vars/test_resources.yml derives a container name from the scenario
+# name and the checkout, so every scenario (and every parallel checkout on one
+# host) gets an isolated set of containers.
 
-- name: create the shared test containers
+- name: create the scenario test containers
   hosts: localhost
   gather_facts: false
   become: false
@@ -14,6 +14,9 @@
     _molecule_container_runtime: >-
       {{ lookup('ansible.builtin.env', 'MOLECULE_CONTAINER_RUNTIME')
          | default('podman', true) }}
+    _molecule_container_group: >-
+      {{ lookup('ansible.builtin.env', 'MOLECULE_CONTAINER_GROUP')
+         | default('test_resources', true) }}
   tasks:
     - name: create containers with podman
       when: _molecule_container_runtime == 'podman'
@@ -26,7 +29,7 @@
         privileged: "{{ hostvars[item]['container_privileged'] | default(true) }}"
         volumes: "{{ hostvars[item]['container_volumes'] | default([]) }}"
         state: started
-      loop: "{{ groups['test_resources'] }}"
+      loop: "{{ groups[_molecule_container_group] }}"
       loop_control:
         label: "{{ item }}"
       register: _molecule_containers_podman
@@ -41,7 +44,7 @@
         privileged: "{{ hostvars[item]['container_privileged'] | default(true) }}"
         volumes: "{{ hostvars[item]['container_volumes'] | default([]) }}"
         state: started
-      loop: "{{ groups['test_resources'] }}"
+      loop: "{{ groups[_molecule_container_group] }}"
       loop_control:
         label: "{{ item }}"
       register: _molecule_containers_docker
@@ -77,6 +80,6 @@
       retries: 30
       delay: 2
       delegate_to: "{{ item }}"
-      loop: "{{ groups['test_resources'] }}"
+      loop: "{{ groups[_molecule_container_group] }}"
       loop_control:
         label: "{{ item }}"

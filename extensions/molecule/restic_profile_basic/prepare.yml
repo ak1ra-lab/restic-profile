@@ -1,10 +1,10 @@
 ---
-# restic_profile/basic scenario - shared container preparation plus the
+# restic_profile_basic scenario - shared container preparation plus the
 # data directory used by every host and the restic stub used by hosts that
 # rely on the `existing` install source.
 
 - name: run the shared container preparation
-  import_playbook: ../../shared/prepare.yml
+  import_playbook: ../shared/prepare.yml
 
 - name: prepare restic_profile fixtures
   hosts: all

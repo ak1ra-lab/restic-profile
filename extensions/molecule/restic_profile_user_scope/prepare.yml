@@ -1,9 +1,9 @@
 ---
-# restic_profile/user_scope scenario - shared preparation plus the user
+# restic_profile_user_scope scenario - shared preparation plus the user
 # manager required by systemd_scope=user.
 
 - name: run the shared container preparation
-  import_playbook: ../../shared/prepare.yml
+  import_playbook: ../shared/prepare.yml
 
 - name: prepare the user-scope test user
   hosts: debian-13

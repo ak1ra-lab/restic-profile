@@ -1,5 +1,5 @@
 ---
-# restic_profile/basic scenario - assert the state=absent teardown removed
+# restic_profile_basic scenario - assert the state=absent teardown removed
 # every role-managed artifact.
 
 - name: verify the restic_profile teardown

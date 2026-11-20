@@ -1,5 +1,5 @@
 ---
-# restic_profile/user_scope scenario - tear down the user-scope deployment,
+# restic_profile_user_scope scenario - tear down the user-scope deployment,
 # linger state, and the test user. Tolerates a fresh container (cleanup runs
 # before prepare).
 

@@ -26,6 +26,9 @@ exclude_paths:
   - playbooks/host_vars/
   - playbooks/group_vars/
   - mkdocs.yml
+  # An ansible-galaxy role requirements file, not a playbook. Molecule's
+  # dependency action reads it; the scenarios have no standalone role deps.
+  - extensions/molecule/shared/roles-requirements.yml
 
 # Rules to skip entirely.
 skip_list:

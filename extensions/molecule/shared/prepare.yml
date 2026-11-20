@@ -6,7 +6,7 @@
 # package installs then fail with 404s. Refresh the matching index first.
 
 - name: prepare the shared containers
-  hosts: all
+  hosts: "{{ lookup('ansible.builtin.env', 'MOLECULE_CONTAINER_GROUP') | default('test_resources', true) }}"
   gather_facts: true
   become: true
   tasks:

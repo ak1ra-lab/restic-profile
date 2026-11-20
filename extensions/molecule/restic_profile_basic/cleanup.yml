@@ -1,5 +1,5 @@
 ---
-# restic_profile/basic scenario - exercise the role's state=absent contract.
+# restic_profile_basic scenario - exercise the role's state=absent contract.
 # Runs before prepare and again after verify; the role tolerates both a
 # populated deployment and a fresh container.
 

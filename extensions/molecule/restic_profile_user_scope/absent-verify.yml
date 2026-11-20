@@ -1,5 +1,5 @@
 ---
-# restic_profile/user_scope scenario - assert the user-scope deployment and
+# restic_profile_user_scope scenario - assert the user-scope deployment and
 # test user are gone.
 
 - name: verify the user-scope teardown

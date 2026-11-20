@@ -1,21 +1,17 @@
 ---
 # Shared Molecule configuration for every scenario of this collection.
 #
-# Layout follows the official collection-testing guide: scenarios live under
-# extensions/molecule/<role>/<scenario>/, this base file is deep-merged into
-# every scenario's molecule.yml, and `shared_state: true` makes the `default`
-# scenario the single lifecycle manager for all test containers (create once,
-# destroy once) while the component scenarios only prepare, converge, verify
-# and clean up.
+# Scenarios are flat under extensions/molecule/<name>/ and each one owns its
+# containers. The sequence destroys stale containers from an interrupted run,
+# creates the scenario's own set, prepares/converges/verifies, runs the role
+# teardown, verifies the teardown, and destroys the containers again.
 #
-# The test inventory is deliberately separate from inventory/homelab.yaml;
+# The test inventory is deliberately separate from the repository inventory;
 # pass it explicitly and set ANSIBLE_INVENTORY so the project ansible.cfg
 # cannot pull real hosts into a Molecule run.
 #
-# The collection under test and its requirements.yaml dependencies are
-# installed into .ansible/collections before Molecule starts. The dependency
-# action is disabled because the shared `default` scenario runs create/destroy
-# before ansible-compat's prerun would install anything.
+# The collection under test is installed by ansible-compat's prerun, and the
+# test-only collections by the dependency action from tests/requirements.yml.
 
 ansible:
   executor:
@@ -30,20 +26,29 @@ ansible:
   env:
     ANSIBLE_FORCE_COLOR: "true"
     ANSIBLE_INVENTORY: ${MOLECULE_PROJECT_DIRECTORY}/extensions/molecule/inventory/
-    ANSIBLE_COLLECTIONS_PATH: ${MOLECULE_PROJECT_DIRECTORY}/.ansible/collections
+  playbooks:
+    # Every scenario shares the container lifecycle implementation, but the
+    # inventory gives each scenario its own uniquely named containers.
+    create: ../shared/create.yml
+    destroy: ../shared/destroy.yml
 
 dependency:
-  enabled: false
-
-shared_state: true
+  name: galaxy
+  options:
+    requirements-file: ${MOLECULE_PROJECT_DIRECTORY}/tests/requirements.yml
+    # There are no scenario role dependencies; point the role dependency
+    # action at an empty file so it does not warn about a missing one.
+    role-file: ${MOLECULE_PROJECT_DIRECTORY}/extensions/molecule/shared/roles-requirements.yml
 
 scenario:
   test_sequence:
-    - cleanup
-    - syntax
+    - dependency
+    - destroy
+    - create
     - prepare
     - converge
     - idempotence
     - verify
     - cleanup
     - verify absent-verify.yml
+    - destroy

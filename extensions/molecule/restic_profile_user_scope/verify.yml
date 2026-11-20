@@ -1,5 +1,5 @@
 ---
-# restic_profile/user_scope scenario - assert the user-scoped config, env,
+# restic_profile_user_scope scenario - assert the user-scoped config, env,
 # units, CLI paths, linger state, and active timer.
 
 - name: verify the converged user-scope state

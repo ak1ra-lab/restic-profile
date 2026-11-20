@@ -1,5 +1,5 @@
 ---
-# restic_profile/user_scope scenario - install the local wheel and deploy a
+# restic_profile_user_scope scenario - install the local wheel and deploy a
 # user-scope backup profile. The timer runs under the test user's manager.
 
 - name: converge a user-scope restic_profile

@@ -1,5 +1,5 @@
 ---
-# restic_profile/basic scenario - install the local wheel and deploy two
+# restic_profile_basic scenario - install the local wheel and deploy two
 # system-scope profiles. The special characters in the repository password
 # exercise TOML string escaping.
 

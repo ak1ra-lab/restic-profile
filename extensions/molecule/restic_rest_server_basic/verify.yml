@@ -1,5 +1,5 @@
 ---
-# restic_rest_server/basic scenario - assert the service, auth file, env
+# restic_rest_server_basic scenario - assert the service, auth file, env
 # file, and storage root an operator observes.
 
 - name: verify the converged restic_rest_server state

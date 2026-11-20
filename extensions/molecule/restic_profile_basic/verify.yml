@@ -1,5 +1,5 @@
 ---
-# restic_profile/basic scenario - assert the config, credentials, units and
+# restic_profile_basic scenario - assert the config, credentials, units and
 # timer state an operator observes.
 
 - name: verify the converged restic_profile state

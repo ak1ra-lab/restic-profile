@@ -1,5 +1,5 @@
 ---
-# restic_profile/basic scenario - deploy system-scope backup and
+# restic_profile_basic scenario - deploy system-scope backup and
 # retention-only profiles on Debian and RedHat family hosts.
 #
 # Debian 13 exercises the distro package path; the other hosts use the
@@ -10,13 +10,15 @@
 #
 # The local wheel build/install is intentionally non-idempotent
 # (`forcereinstall`), so the idempotence action is omitted. The
-# restic_rest_server scenario covers a fully idempotent role path.
+# restic_rest_server_basic scenario covers a fully idempotent role path.
 scenario:
   test_sequence:
-    - cleanup
-    - syntax
+    - dependency
+    - destroy
+    - create
     - prepare
     - converge
     - verify
     - cleanup
     - verify absent-verify.yml
+    - destroy

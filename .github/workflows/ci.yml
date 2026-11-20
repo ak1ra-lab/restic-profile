@@ -209,17 +209,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y podman
 
-      - name: Install the collection and test requirements
-        run: |
-          mkdir -p .ansible/collections
-          uv run --no-sync ansible-galaxy collection install \
-            --force --collections-path .ansible/collections .
-          uv run --no-sync ansible-galaxy collection install \
-            -r tests/requirements.yml --collections-path .ansible/collections
-
+      # Molecule installs the collection under test (ansible-compat prerun)
+      # and tests/requirements.yml (dependency action) itself.
       - name: Run the Molecule scenarios
         run: >-
           sudo env "PATH=${GITHUB_WORKSPACE}/.venv/bin:${PATH}"
           "ANSIBLE_HOME=${GITHUB_WORKSPACE}/.ansible"
-          MOLECULE_GLOB='extensions/molecule/**/molecule.yml'
           molecule test --all

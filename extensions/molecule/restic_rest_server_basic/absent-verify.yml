@@ -1,5 +1,5 @@
 ---
-# restic_rest_server/basic scenario - assert the explicit teardown removed
+# restic_rest_server_basic scenario - assert the explicit teardown removed
 # the service, configuration, storage root, and service account.
 
 - name: verify the restic_rest_server teardown

@@ -1,5 +1,5 @@
 ---
-# restic_profile/user_scope scenario - deploy a systemd user-scope profile.
+# restic_profile_user_scope scenario - deploy a systemd user-scope profile.
 #
 # The docker-systemd images do not install libpam-systemd by default, so the
 # shared preparation is extended with the PAM module and a user session bus
@@ -9,12 +9,18 @@
 #
 # The local wheel build/install is intentionally non-idempotent
 # (`forcereinstall`), so the idempotence action is omitted.
+ansible:
+  env:
+    MOLECULE_CONTAINER_GROUP: test_resources_debian
+
 scenario:
   test_sequence:
-    - cleanup
-    - syntax
+    - dependency
+    - destroy
+    - create
     - prepare
     - converge
     - verify
     - cleanup
     - verify absent-verify.yml
+    - destroy
