@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Publish `ak1ra_lab.restic_profile` to Ansible Galaxy with a protected
+  release workflow that verifies the tag, builds the artifact, runs
+  `galaxy-importer`, and publishes with `ANSIBLE_GALAXY_API_KEY`
+- Add the Galaxy build-import CI gate and a clean-install `ansible-doc` smoke
+  test for both roles, the timer module, and the `deployment_plan` filter
+- Add role READMEs and filter documentation required by Galaxy import
+- Document Galaxy installation in both languages and keep the two playbooks
+  in the collection artifact
+
+### Changed
+
+- Replace the legacy `galaxy.yml` manifest with `build_ignore` and declare the
+  `ak1ra_lab.general` and `community.general` runtime dependencies
+- Raise the minimum supported `ansible-core` to 2.19
+- Split collection requirements into runtime `requirements.yaml` and
+  test-only `tests/requirements.yml`
+- Rename the GitHub workflows to `.yml`, align the CI/docs/release scaffolding
+  with the sibling collections, and build PyPI artifacts into `dist/python`
+- Flatten the Molecule scenarios and give each scenario its own containers;
+  enable Molecule's dependency action for the test requirements
+- Align `justfile`, pre-commit, ansible-lint, and yamlfmt configuration with
+  the sibling collections
+
+### Removed
+
+- Remove the unused `distlib` development dependency and the legacy Galaxy
+  manifest builder
+
+### Fixed
+
+- Include `meta/runtime.yml`, role READMEs, and filter documentation in the
+  Galaxy artifact so `galaxy-importer` succeeds
+
 ## [0.5.0] - 2026-10-24
 
 ### Added

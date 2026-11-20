@@ -1,6 +1,8 @@
 # Ansible host_vars examples
 
 All examples are `host_vars` snippets for the `restic_profile` role.
+Install the collection from Galaxy (`ansible-galaxy collection install
+ak1ra_lab.restic_profile`) or clone this repository for the included playbooks.
 Every field defaults to a sensible value - see
 `roles/restic_profile/defaults/main.yaml` for the full reference and inline
 comments.

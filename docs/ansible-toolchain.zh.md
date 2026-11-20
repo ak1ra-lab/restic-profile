@@ -48,13 +48,19 @@ roles_path=./roles
 collections_path=./.ansible/collections
 ```
 
-把 collection 的依赖安装到该目录树。如果 playbook 通过 FQCN
+把 collection 的运行时依赖安装到该目录树。如果 playbook 通过 FQCN
 （`namespace.collection.*`）引用 collection 自身的角色，也把该 collection 本身
 安装进去：
 
 ```shell
 ansible-galaxy collection install -r requirements.yaml -p ./.ansible/collections
 ansible-galaxy collection install --force --collections-path .ansible/collections .
+```
+
+lint 与 Molecule 开发还需要安装 `tests/requirements.yml` 中的测试专用集合：
+
+```shell
+ansible-galaxy collection install -r tests/requirements.yml -p ./.ansible/collections
 ```
 
 ## ansible-lint 把 collection 安装到哪里

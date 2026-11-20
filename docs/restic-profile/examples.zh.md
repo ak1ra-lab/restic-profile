@@ -1,6 +1,6 @@
 # Ansible host_vars 示例
 
-所有示例都是 `restic_profile` 角色的 `host_vars` 片段。每个字段都有合理的默认值 - 完整参考和内联注释见 `roles/restic_profile/defaults/main.yaml`。
+所有示例都是 `restic_profile` 角色的 `host_vars` 片段。可从 Galaxy 安装集合（`ansible-galaxy collection install ak1ra_lab.restic_profile`），或克隆本仓库以使用其中的 playbook。每个字段都有合理的默认值 - 完整参考和内联注释见 `roles/restic_profile/defaults/main.yaml`。
 
 ```yaml
 # playbooks/restic-profile.yaml

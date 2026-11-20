@@ -4,6 +4,7 @@
 
 [![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/ak1ra-lab/restic-profile/.github%2Fworkflows%2Fpublish-to-pypi.yml)](https://github.com/ak1ra-lab/restic-profile/actions/workflows/publish-to-pypi.yml)
 [![PyPI - Version](https://img.shields.io/pypi/v/restic-profile-cli)](https://pypi.org/project/restic-profile-cli/)
+[![Ansible Galaxy](https://img.shields.io/badge/galaxy-ak1ra__lab.restic__profile-1f6feb)](https://galaxy.ansible.com/ui/repo/published/ak1ra_lab/restic_profile/)
 [![Docs](https://img.shields.io/badge/docs-online-0a7ea4)](https://ak1ra-lab.github.io/restic-profile/)
 
 基于配置文件的 [restic](https://restic.net/) 自动化工具，通过 Ansible 部署。
@@ -18,6 +19,45 @@
 - **restic_rest_server** 角色 - 部署 [rest-server](https://github.com/restic/rest-server)
   实例，提供远程备份存储。
 
+## 安装 Ansible 集合
+
+从 Ansible Galaxy 安装已发布的集合：
+
+```shell
+ansible-galaxy collection install ak1ra_lab.restic_profile
+```
+
+或在调用方的 `requirements.yml` 中固定版本：
+
+```yaml
+---
+collections:
+  - name: ak1ra_lab.restic_profile
+    version: ">=0.6.0"
+```
+
+```shell
+ansible-galaxy collection install -r requirements.yml
+```
+
+Galaxy 会自动解析 `ak1ra_lab.general` 和 `community.general` 依赖。集合要求
+`ansible-core >= 2.19`。
+
+两个 playbook 仍保留在本仓库，并包含在 Galaxy 产物中。需要配合示例 inventory
+目录运行时，克隆仓库：
+
+```shell
+git clone https://github.com/ak1ra-lab/restic-profile.git
+cd restic-profile
+ansible-galaxy collection install -r requirements.yaml -p ./.ansible/collections
+ansible-galaxy collection install --force --collections-path .ansible/collections .
+ansible-playbook playbooks/restic-profile.yaml
+```
+
+从 [Ansible 示例][examples] 中选择一个示例，填写 `host_vars` 后运行 playbook。
+控制节点搭建参见 [Ansible 工具链][toolchain]；若从源码构建 restic
+（`restic_profile_restic_install_source: go_build`），还需要 `go` 工具链。
+
 ## 安装 CLI
 
 CLI 可独立使用，不需要 Ansible、root 或 systemd；但需要安装 `restic` 并确保它在
@@ -29,19 +69,6 @@ restic-profile --help
 ```
 
 从 [TOML 配置模板][toml] 开始。
-
-## 使用 Ansible 部署
-
-```shell
-git clone https://github.com/ak1ra-lab/restic-profile.git
-cd restic-profile
-ansible-galaxy collection install -r requirements.yaml -p ./.ansible/collections
-ansible-galaxy collection install --force --collections-path .ansible/collections .
-```
-
-从 [Ansible 示例][examples] 中选择一个示例，填写 `host_vars` 后运行 playbook。
-控制节点搭建参见 [Ansible 工具链][toolchain]；若从源码构建 restic
-（`restic_profile_restic_install_source: go_build`），还需要 `go` 工具链。
 
 ## 文档
 
@@ -62,7 +89,7 @@ just typecheck
 just test
 ```
 
-Ansible、Molecule 与文档工作流见
+Ansible、Molecule、发布与文档工作流见
 [AGENTS.md](https://github.com/ak1ra-lab/restic-profile/blob/master/AGENTS.md)。
 
 [examples]: https://ak1ra-lab.github.io/restic-profile/zh/restic-profile/examples/

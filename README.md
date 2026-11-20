@@ -4,6 +4,7 @@
 
 [![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/ak1ra-lab/restic-profile/.github%2Fworkflows%2Fpublish-to-pypi.yml)](https://github.com/ak1ra-lab/restic-profile/actions/workflows/publish-to-pypi.yml)
 [![PyPI - Version](https://img.shields.io/pypi/v/restic-profile-cli)](https://pypi.org/project/restic-profile-cli/)
+[![Ansible Galaxy](https://img.shields.io/badge/galaxy-ak1ra__lab.restic__profile-1f6feb)](https://galaxy.ansible.com/ui/repo/published/ak1ra_lab/restic_profile/)
 [![Docs](https://img.shields.io/badge/docs-online-0a7ea4)](https://ak1ra-lab.github.io/restic-profile/)
 
 Profile-based [restic](https://restic.net/) wrapper, deployed with Ansible.
@@ -18,6 +19,47 @@ This repository is an Ansible collection (`ak1ra_lab.restic_profile`) plus the
 - **restic_rest_server** role - deploys a [rest-server](https://github.com/restic/rest-server)
   instance for remote backup storage.
 
+## Install the Ansible collection
+
+Install the released collection from Ansible Galaxy:
+
+```shell
+ansible-galaxy collection install ak1ra_lab.restic_profile
+```
+
+Or pin it in a consumer `requirements.yml`:
+
+```yaml
+---
+collections:
+  - name: ak1ra_lab.restic_profile
+    version: ">=0.6.0"
+```
+
+```shell
+ansible-galaxy collection install -r requirements.yml
+```
+
+Galaxy resolves the `ak1ra_lab.general` and `community.general` dependencies
+automatically. The collection requires `ansible-core >= 2.19`.
+
+The two playbooks remain in this repository and are included in the Galaxy
+artifact. Clone the repository when you want to run them with the example
+inventory layout:
+
+```shell
+git clone https://github.com/ak1ra-lab/restic-profile.git
+cd restic-profile
+ansible-galaxy collection install -r requirements.yaml -p ./.ansible/collections
+ansible-galaxy collection install --force --collections-path .ansible/collections .
+ansible-playbook playbooks/restic-profile.yaml
+```
+
+Pick an example from [Ansible examples][examples], fill in your `host_vars`, and
+run the playbook. See [Ansible toolchain][toolchain] for the control-node setup;
+building restic from source (`restic_profile_restic_install_source: go_build`)
+also needs a `go` toolchain.
+
 ## Install the CLI
 
 Install the CLI on its own - Ansible, root, and systemd are not needed. `restic`
@@ -29,20 +71,6 @@ restic-profile --help
 ```
 
 Start from the [TOML config template][toml].
-
-## Deploy with Ansible
-
-```shell
-git clone https://github.com/ak1ra-lab/restic-profile.git
-cd restic-profile
-ansible-galaxy collection install -r requirements.yaml -p ./.ansible/collections
-ansible-galaxy collection install --force --collections-path .ansible/collections .
-```
-
-Pick an example from [Ansible examples][examples], fill in your `host_vars`, and
-run the playbook. See [Ansible toolchain][toolchain] for the control-node setup;
-building restic from source (`restic_profile_restic_install_source: go_build`)
-also needs a `go` toolchain.
 
 ## Documentation
 
@@ -64,7 +92,7 @@ just test
 ```
 
 See [AGENTS.md](https://github.com/ak1ra-lab/restic-profile/blob/master/AGENTS.md)
-for the Ansible, Molecule, and documentation workflow.
+for the Ansible, Molecule, release, and documentation workflow.
 
 [examples]: https://ak1ra-lab.github.io/restic-profile/restic-profile/examples/
 [toml]: https://ak1ra-lab.github.io/restic-profile/restic-profile/toml-config/

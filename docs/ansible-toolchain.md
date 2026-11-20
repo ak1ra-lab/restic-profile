@@ -51,13 +51,20 @@ roles_path=./roles
 collections_path=./.ansible/collections
 ```
 
-Install the collection's dependencies into that tree. If the playbooks reference
-the collection's own roles by FQCN (`namespace.collection.*`), install the
-collection itself there too:
+Install the collection's runtime dependencies into that tree. If the playbooks
+reference the collection's own roles by FQCN (`namespace.collection.*`), install
+the collection itself there too:
 
 ```shell
 ansible-galaxy collection install -r requirements.yaml -p ./.ansible/collections
 ansible-galaxy collection install --force --collections-path .ansible/collections .
+```
+
+For lint and Molecule development, also install the test-only collections from
+`tests/requirements.yml`:
+
+```shell
+ansible-galaxy collection install -r tests/requirements.yml -p ./.ansible/collections
 ```
 
 ## Where ansible-lint installs collections

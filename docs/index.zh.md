@@ -14,19 +14,39 @@
 
 ## 使用 Ansible 部署
 
-控制节点需要 Ansible - 参见 [Ansible 工具链](ansible-toolchain.md) 了解基于 uv 的
-搭建方式。克隆仓库并把本 collection 及其依赖安装到项目本地目录：
+从 Ansible Galaxy 安装已发布的集合：
+
+```shell
+ansible-galaxy collection install ak1ra_lab.restic_profile
+```
+
+或在调用方的 `requirements.yml` 中固定版本：
+
+```yaml
+---
+collections:
+  - name: ak1ra_lab.restic_profile
+    version: ">=0.6.0"
+```
+
+Galaxy 会自动解析 `ak1ra_lab.general` 和 `community.general` 依赖。集合要求
+`ansible-core >= 2.19`。
+
+两个 playbook 仍保留在本仓库，并包含在 Galaxy 产物中。需要配合示例 inventory
+目录运行时，克隆仓库：
 
 ```shell
 git clone https://github.com/ak1ra-lab/restic-profile.git
 cd restic-profile
 ansible-galaxy collection install -r requirements.yaml -p ./.ansible/collections
 ansible-galaxy collection install --force --collections-path .ansible/collections .
+ansible-playbook playbooks/restic-profile.yaml
 ```
 
 然后从 [restic-profile 示例](restic-profile/examples.md) 中选择一个示例并填写你的
-host_vars。若从源码构建 restic（`restic_profile_restic_install_source: go_build`），
-控制节点还需要 `go` 工具链。
+host_vars。控制节点搭建参见 [Ansible 工具链](ansible-toolchain.md)。若从源码构建
+restic（`restic_profile_restic_install_source: go_build`），控制节点还需要 `go`
+工具链。
 
 ## 独立 CLI（无需 Ansible）
 

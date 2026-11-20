@@ -14,19 +14,39 @@ and configures the `restic-profile` CLI on local or remote hosts:
 
 ## Deploy with Ansible
 
-You need Ansible on the control node - see [Ansible toolchain](ansible-toolchain.md)
-for a uv-based setup. Clone the repo and install this collection with its
-dependencies into the project-local tree:
+Install the released collection from Ansible Galaxy:
+
+```shell
+ansible-galaxy collection install ak1ra_lab.restic_profile
+```
+
+Or pin it in a consumer `requirements.yml`:
+
+```yaml
+---
+collections:
+  - name: ak1ra_lab.restic_profile
+    version: ">=0.6.0"
+```
+
+Galaxy resolves the `ak1ra_lab.general` and `community.general` dependencies.
+The collection requires `ansible-core >= 2.19`.
+
+The two playbooks remain in this repository and are included in the Galaxy
+artifact. Clone the repo when you want to run them with the example inventory
+layout:
 
 ```shell
 git clone https://github.com/ak1ra-lab/restic-profile.git
 cd restic-profile
 ansible-galaxy collection install -r requirements.yaml -p ./.ansible/collections
 ansible-galaxy collection install --force --collections-path .ansible/collections .
+ansible-playbook playbooks/restic-profile.yaml
 ```
 
 Then pick an example from [restic-profile examples](restic-profile/examples.md)
-and fill in your host_vars. Building restic from source
+and fill in your host_vars. See [Ansible toolchain](ansible-toolchain.md) for the
+control-node setup. Building restic from source
 (`restic_profile_restic_install_source: go_build`) also needs a `go` toolchain on
 the control node.
 

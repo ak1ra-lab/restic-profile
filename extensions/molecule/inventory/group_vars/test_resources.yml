@@ -6,8 +6,7 @@
 # scenarios run unchanged on Podman (default; CI uses rootful Podman) or on
 # a rootful Docker daemon:
 #
-#   MOLECULE_CONTAINER_RUNTIME=docker \
-#     MOLECULE_GLOB='extensions/molecule/**/molecule.yml' molecule test --all
+#   MOLECULE_CONTAINER_RUNTIME=docker just molecule-test
 #
 # Docker needs the community.docker collection (tests/requirements.yml) and its
 # Python SDK on the control node. Both runtimes run the containers
