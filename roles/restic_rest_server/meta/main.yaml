@@ -1,15 +1,21 @@
 ---
+# Role metadata for ak1ra_lab.restic_profile.restic_rest_server
+
 galaxy_info:
   role_name: restic_rest_server
-  author: ak1ra-lab
+  author: ak1ra
   description: >-
-    Deploy and configure restic-rest-server; manages the system service, htpasswd authentication, and backup storage directory
+    Deploy and configure restic-rest-server; manages the system service,
+    htpasswd authentication, and backup storage directory
   license: MIT
-  min_ansible_version: "2.18"
+  min_ansible_version: "2.19"
   platforms:
     - name: Debian
       versions:
         - trixie
+    - name: Ubuntu
+      versions:
+        - resolute
     - name: EL
       versions:
         - "10"
@@ -22,5 +28,11 @@ galaxy_info:
     - name: ArchLinux
       versions:
         - all
+  galaxy_tags:
+    - backup
+    - restic
+    - rest-server
 
 dependencies: []
+
+allow_duplicates: false

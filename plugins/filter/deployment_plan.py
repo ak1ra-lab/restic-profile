@@ -27,6 +27,111 @@ except ImportError:  # pragma: no cover - pytest without Ansible
         """Stand-in for ansible.errors.AnsibleFilterError."""
 
 
+DOCUMENTATION = r"""
+---
+name: deployment_plan
+short_description: Build the restic-profile deployment plan
+description:
+  - Compute the service units, exclude files, repository environment files and
+    expected paths from the role's profile and repository definitions.
+  - The same plugin file also exports C(deployment_targets),
+    C(orphan_targets) and C(user_scope_users), which group enabled profiles by
+    systemd scope and user and compute the paths used for orphan cleanup.
+options:
+  profiles:
+    description:
+      - Profile definitions, normally C(restic_profile_profiles).
+    type: dict
+    required: true
+  repositories:
+    description:
+      - Repository definitions, normally C(restic_profile_repositories).
+    type: dict
+    required: true
+  config_dir:
+    description:
+      - Directory where managed exclude and environment files are written.
+    type: str
+    required: true
+  unit_prefix:
+    description:
+      - Prefix for generated systemd unit names.
+    type: str
+    required: true
+  profile_names:
+    description:
+      - Optional restriction to a subset of profile names.
+      - When omitted, every enabled profile is included.
+    type: list
+    elements: str
+    required: false
+author:
+  - ak1ra
+"""
+
+EXAMPLES = r"""
+- name: Build the deployment plan for all profiles
+  ansible.builtin.set_fact:
+    restic_profile_plan: >-
+      {{ restic_profile_profiles
+         | ak1ra_lab.restic_profile.deployment_plan(
+             restic_profile_repositories,
+             '/etc/restic-profile',
+             'restic-profile-') }}
+
+- name: Build a plan for one user-scope target
+  ansible.builtin.set_fact:
+    restic_profile_target_plan: >-
+      {{ restic_profile_profiles
+         | ak1ra_lab.restic_profile.deployment_plan(
+             restic_profile_repositories,
+             target.config_dir,
+             'restic-profile-',
+             target.profile_names) }}
+"""
+
+RETURN = r"""
+service_units:
+  description:
+    - One entry per enabled profile with the profile definition, unit name and
+      timer flags.
+  type: list
+  elements: dict
+  returned: always
+exclude_files:
+  description:
+    - Exclude files that must be written for profiles with
+      C(backup.exclude_file_content).
+  type: list
+  elements: dict
+  returned: always
+env_files:
+  description:
+    - Repository environment files, de-duplicated by C(repository_ref).
+  type: list
+  elements: dict
+  returned: always
+expected_unit_names:
+  description:
+    - Unit base names used for stale-file detection.
+  type: list
+  elements: str
+  returned: always
+expected_exclude_paths:
+  description:
+    - Absolute exclude-file paths used for stale-file detection.
+  type: list
+  elements: str
+  returned: always
+expected_env_paths:
+  description:
+    - Absolute repository environment-file paths used for stale-file detection.
+  type: list
+  elements: str
+  returned: always
+"""
+
+
 def _truthy(value: Any, default: bool = True) -> bool:
     """Return a bool for *value*, treating missing/None as *default*."""
     if value is None:

@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-_FILTER_PATH = Path(__file__).resolve().parents[2] / "plugins" / "filter" / "restic_profile.py"
+_FILTER_PATH = Path(__file__).resolve().parents[2] / "plugins" / "filter" / "deployment_plan.py"
 
 
 @pytest.fixture(scope="session")

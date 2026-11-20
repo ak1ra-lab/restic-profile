@@ -9,7 +9,7 @@
 #   MOLECULE_CONTAINER_RUNTIME=docker \
 #     MOLECULE_GLOB='extensions/molecule/**/molecule.yml' molecule test --all
 #
-# Docker needs the community.docker collection (requirements.yaml) and its
+# Docker needs the community.docker collection (tests/requirements.yml) and its
 # Python SDK on the control node. Both runtimes run the containers
 # privileged: systemd needs the capabilities, and the systemd user manager
 # used by the user-scope scenario needs a writable /sys.
