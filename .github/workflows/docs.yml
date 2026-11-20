@@ -1,5 +1,10 @@
 ---
-name: docs
+# Build the MkDocs site and publish it to GitHub Pages.
+#
+# The bilingual site is generated from docs/ with the mkdocs-static-i18n
+# plugin. Every English page has a Simplified-Chinese sibling, and both are
+# built in one pass.
+name: Docs
 
 on:
   workflow_dispatch: ~
@@ -9,7 +14,7 @@ on:
     paths:
       - "docs/**"
       - "mkdocs.yml"
-      - ".github/workflows/docs.yaml"
+      - ".github/workflows/docs.yml"
 
 permissions:
   contents: read
@@ -20,6 +25,7 @@ concurrency:
 
 jobs:
   build:
+    name: Build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -35,19 +41,20 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install the project
+      - name: Install the docs dependencies
         run: uv sync --locked --group docs
 
       - name: Build documentation
-        run: NO_MKDOCS_2_WARNING=1 uv run mkdocs build --strict
+        run: NO_MKDOCS_2_WARNING=1 uv run --no-sync mkdocs build --strict
 
-      - name: Upload artifact
+      - name: Upload the Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site
 
   deploy:
-    needs: build
+    name: Deploy
+    needs: [build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

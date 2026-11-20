@@ -1,0 +1,115 @@
+---
+# Build, import-check and publish ak1ra_lab.restic_profile to Ansible Galaxy.
+#
+# Trigger: a published GitHub release. The release tag must be vX.Y.Z and match
+# galaxy.yml. The job runs in the protected "release" environment, which owns
+# the ANSIBLE_GALAXY_API_KEY secret. This workflow never creates tags or
+# releases and never runs from a branch push.
+name: Release
+
+on: # yamllint disable-line rule:truthy
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to publish (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish to Galaxy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: release
+      url: https://galaxy.ansible.com/ui/repo/published/ak1ra_lab/restic_profile/
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          python-version: "3.13"
+
+      - name: Install the release dependencies
+        run: uv sync --locked --group dev
+
+      - name: Verify the release tag matches galaxy.yml
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
+        run: |
+          version=$(uv run --no-sync python -c \
+            'import pathlib, yaml; print(yaml.safe_load(pathlib.Path("galaxy.yml").read_text(encoding="utf-8"))["version"])')
+          expected="v${version}"
+          if [ "$RELEASE_TAG" != "$expected" ]; then
+            echo "release tag '$RELEASE_TAG' does not match galaxy.yml ('$expected')" >&2
+            exit 1
+          fi
+
+      - name: Build the collection
+        id: build
+        run: |
+          rm -rf dist/collection
+          uv run --no-sync ansible-galaxy collection build \
+            --force --output-path dist/collection .
+          shopt -s nullglob
+          tarballs=(dist/collection/*.tar.gz)
+          if (( ${#tarballs[@]} != 1 )); then
+            echo "expected exactly one collection artifact in dist/collection, found ${#tarballs[@]}" >&2
+            exit 1
+          fi
+          printf 'tarball=%s\n' "${tarballs[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the tarball contents
+        env:
+          TARBALL: ${{ steps.build.outputs.tarball }}
+        run: |
+          for path in \
+            meta/runtime.yml \
+            roles/restic_profile/README.md \
+            roles/restic_rest_server/README.md \
+            plugins/filter/deployment_plan.py \
+            playbooks/restic-profile.yaml \
+            CHANGELOG.md; do
+            tar -tzf "$TARBALL" | grep -qx "$path" || {
+              echo "missing $path from the collection artifact" >&2
+              exit 1
+            }
+          done
+          if tar -tzf "$TARBALL" | grep -Eq '^(inventory|extensions|tests|playbooks/(host_vars|group_vars|scripts|templates))/'; then
+            echo "local-only files leaked into the collection artifact" >&2
+            exit 1
+          fi
+
+      - name: Run galaxy-importer on the built artifact
+        env:
+          TARBALL: ${{ steps.build.outputs.tarball }}
+        run: |
+          uv run --no-sync python -m galaxy_importer.main \
+            "$TARBALL" \
+            --print-result
+
+      - name: Publish to Ansible Galaxy
+        env:
+          ANSIBLE_GALAXY_API_KEY: ${{ secrets.ANSIBLE_GALAXY_API_KEY }}
+          TARBALL: ${{ steps.build.outputs.tarball }}
+        run: |
+          if [ -z "$ANSIBLE_GALAXY_API_KEY" ]; then
+            echo "ANSIBLE_GALAXY_API_KEY is not configured on the release environment" >&2
+            exit 1
+          fi
+          uv run --no-sync ansible-galaxy collection publish \
+            "$TARBALL" --api-key "$ANSIBLE_GALAXY_API_KEY"

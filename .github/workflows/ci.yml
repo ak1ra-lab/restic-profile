@@ -1,0 +1,225 @@
+---
+# Collection and CLI CI: Python tests/docs, Ansible lint, the Galaxy
+# build-import gate, and the Molecule scenarios.
+#
+# Python tooling comes from the uv-managed environment. Each job syncs the
+# dependency group it needs once and then runs tools through `uv run --no-sync`;
+# do not add pip installs here.
+name: CI
+
+on:
+  # Reusable entry point for publish-to-pypi and any future caller.
+  workflow_call: ~
+  workflow_dispatch: ~
+  push:
+    branches:
+      - master
+      - dev
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - "3.11"
+          - "3.12"
+          - "3.13"
+          - "3.14"
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install the project
+        run: uv sync --locked --group dev
+
+      - name: Lint and format check
+        run: |
+          uv run --no-sync ruff check src/ tests/ plugins/
+          uv run --no-sync ruff format --check src/ tests/ plugins/
+
+      - name: Type check
+        run: uv run --no-sync ty check src/ plugins/
+
+      - name: Run tests
+        run: uv run --no-sync pytest -v tests/
+
+      - name: Build documentation
+        if: matrix.python-version == '3.13'
+        run: NO_MKDOCS_2_WARNING=1 uv run --no-sync mkdocs build --strict
+
+  ansible-lint:
+    name: Ansible lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          python-version: "3.13"
+
+      - name: Install the project
+        run: uv sync --locked --group dev
+
+      - name: Install the collection and test requirements
+        run: |
+          mkdir -p .ansible/collections
+          uv run --no-sync ansible-galaxy collection install \
+            --force --collections-path .ansible/collections .
+          uv run --no-sync ansible-galaxy collection install \
+            -r tests/requirements.yml --collections-path .ansible/collections
+
+      - name: Run ansible-lint
+        env:
+          ANSIBLE_HOME: ${{ github.workspace }}/.ansible
+        run: uv run --no-sync ansible-lint
+
+  build-import:
+    name: Build and import
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          python-version: "3.13"
+
+      - name: Install the project
+        run: uv sync --locked --group dev
+
+      - name: Build the collection
+        id: build
+        run: |
+          rm -rf dist/collection
+          uv run --no-sync ansible-galaxy collection build \
+            --force --output-path dist/collection .
+          shopt -s nullglob
+          tarballs=(dist/collection/*.tar.gz)
+          if (( ${#tarballs[@]} != 1 )); then
+            echo "expected exactly one collection artifact in dist/collection, found ${#tarballs[@]}" >&2
+            exit 1
+          fi
+          printf 'tarball=%s\n' "${tarballs[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the tarball contents
+        env:
+          TARBALL: ${{ steps.build.outputs.tarball }}
+        run: |
+          for path in \
+            meta/runtime.yml \
+            roles/restic_profile/README.md \
+            roles/restic_rest_server/README.md \
+            plugins/filter/deployment_plan.py \
+            plugins/modules/systemd_timer_state.py \
+            playbooks/restic-profile.yaml \
+            playbooks/restic-rest-server.yaml \
+            src/restic_profile/cli.py \
+            CHANGELOG.md; do
+            tar -tzf "$TARBALL" | grep -qx "$path" || {
+              echo "missing $path from the collection artifact" >&2
+              exit 1
+            }
+          done
+          if tar -tzf "$TARBALL" | grep -Eq '^(inventory|extensions|tests|playbooks/(host_vars|group_vars|scripts|templates))/'; then
+            echo "local-only files leaked into the collection artifact" >&2
+            exit 1
+          fi
+
+      - name: Run galaxy-importer on the built artifact
+        env:
+          TARBALL: ${{ steps.build.outputs.tarball }}
+        run: |
+          uv run --no-sync python -m galaxy_importer.main \
+            "$TARBALL" \
+            --print-result
+
+      - name: Smoke-test a clean install
+        env:
+          TARBALL: ${{ steps.build.outputs.tarball }}
+        run: |
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          uv run --no-sync ansible-galaxy collection install --force --no-deps \
+            "$TARBALL" -p "$tmp/collections"
+          ANSIBLE_COLLECTIONS_PATH="$tmp/collections" \
+            uv run --no-sync ansible-doc -t role \
+            ak1ra_lab.restic_profile.restic_profile >/dev/null
+          ANSIBLE_COLLECTIONS_PATH="$tmp/collections" \
+            uv run --no-sync ansible-doc -t role \
+            ak1ra_lab.restic_profile.restic_rest_server >/dev/null
+          ANSIBLE_COLLECTIONS_PATH="$tmp/collections" \
+            uv run --no-sync ansible-doc -t module \
+            ak1ra_lab.restic_profile.systemd_timer_state >/dev/null
+          ANSIBLE_COLLECTIONS_PATH="$tmp/collections" \
+            uv run --no-sync ansible-doc -t filter \
+            ak1ra_lab.restic_profile.deployment_plan >/dev/null
+
+  molecule:
+    name: Molecule
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          python-version: "3.13"
+
+      - name: Install the project
+        run: uv sync --locked --group dev
+
+      # Rootful Podman is required for the systemd containers (the same
+      # recipe as ak1ra-lab/docker-systemd). The runner needs Python and uv
+      # for Molecule and for the role's local wheel build.
+      - name: Install Podman
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+
+      - name: Install the collection and test requirements
+        run: |
+          mkdir -p .ansible/collections
+          uv run --no-sync ansible-galaxy collection install \
+            --force --collections-path .ansible/collections .
+          uv run --no-sync ansible-galaxy collection install \
+            -r tests/requirements.yml --collections-path .ansible/collections
+
+      - name: Run the Molecule scenarios
+        run: >-
+          sudo env "PATH=${GITHUB_WORKSPACE}/.venv/bin:${PATH}"
+          "ANSIBLE_HOME=${GITHUB_WORKSPACE}/.ansible"
+          MOLECULE_GLOB='extensions/molecule/**/molecule.yml'
+          molecule test --all
