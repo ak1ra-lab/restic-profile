@@ -3,20 +3,24 @@ default:
     @just --list --unsorted
 
 # Run all available recipes
-all: lint typecheck test coverage build docs-build
+all: lint typecheck test ansible-lint docs-build
+
+# Python source paths ruff and ty operate on (project-specific).
+lint_paths := "src/ tests/ plugins/"
+typecheck_paths := "src/ plugins/"
 
 # Sync development dependencies (may update uv.lock if pyproject.toml changed)
 sync *ARGS:
     uv sync {{ARGS}} --group dev
 
-# Lint and format source code
+# Lint and format Python source, tests, and collection plugins
 lint:
-    uv run ruff check --fix src/ tests/ plugins/
-    uv run ruff format src/ tests/ plugins/
+    uv run ruff check --fix {{lint_paths}}
+    uv run ruff format {{lint_paths}}
 
 # Run static type checks with Astral ty
 typecheck:
-    uv run ty check src/ plugins/
+    uv run ty check {{typecheck_paths}}
 
 # Run tests
 test *ARGS:
@@ -26,9 +30,23 @@ test *ARGS:
 coverage:
     uv run pytest --cov=restic_profile --cov-report=term-missing tests/
 
-# Build distribution packages
-build:
-    uv build
+# Alias for the sibling collection recipe naming
+unit-test: test
+
+# Build the Python distribution into dist/python
+build-python:
+    uv build --out-dir dist/python
+
+# Build the Galaxy artifact into dist/collection
+build-collection:
+    uv run --group dev ansible-galaxy collection build --force --output-path dist/collection .
+
+# Build both release artifacts
+build: build-python build-collection
+
+# Run galaxy-importer on the newest collection artifact
+galaxy-import: build-collection
+    uv run --group dev python -m galaxy_importer.main "$(ls -t dist/collection/*.tar.gz | head -n 1)" --print-result
 
 # Serve documentation locally
 docs-serve:
@@ -36,42 +54,49 @@ docs-serve:
 
 # Build documentation
 docs-build:
-    NO_MKDOCS_2_WARNING=1 uv run mkdocs build
+    NO_MKDOCS_2_WARNING=1 uv run mkdocs build --strict
 
-# Install project-local Ansible collection
+# Install the collection and the shared test-only collections for lint/Molecule
 ansible-collection-install:
     mkdir -p .ansible/collections
-    ansible-galaxy collection install --force --collections-path .ansible/collections .
-    test ! -d ../ansible-collection-general || ansible-galaxy collection install --force --collections-path .ansible/collections ../ansible-collection-general
+    uv run ansible-galaxy collection install --force --collections-path .ansible/collections .
+    uv run ansible-galaxy collection install -r tests/requirements.yml --collections-path .ansible/collections
 
-# Install the collections required by Molecule and the playbooks
+# Install the runtime collections required by the playbooks
 ansible-requirements-install:
     mkdir -p .ansible/collections
-    ansible-galaxy collection install -r requirements.yaml -p .ansible/collections
+    uv run ansible-galaxy collection install -r requirements.yaml -p .ansible/collections
 
-# Lint all Ansible content with ansible-lint
-ansible-lint: ansible-collection-install ansible-requirements-install
-    uv run ansible-lint
+# Overlay a local sibling general checkout after the released dependencies
+collections-install-local: ansible-collection-install
+    uv run ansible-galaxy collection install --force --collections-path .ansible/collections \
+        "${GENERAL_COLLECTION:-../ansible-collection-general}"
+
+# Lint all Ansible content with ansible-lint (production profile)
+ansible-lint: ansible-collection-install
+    ANSIBLE_HOME="$PWD/.ansible" uv run ansible-lint
 
 # Run every Molecule scenario (nested scenarios need the recursive glob)
-molecule-test: ansible-collection-install ansible-requirements-install
-    MOLECULE_GLOB='extensions/molecule/**/molecule.yml' uv run molecule test --all
+molecule-test: ansible-collection-install
+    ANSIBLE_HOME="$PWD/.ansible" MOLECULE_GLOB='extensions/molecule/**/molecule.yml' uv run molecule test --all
 
 # Run one Molecule scenario, e.g. `just molecule-test-one restic_profile/basic`
-molecule-test-one scenario: ansible-collection-install ansible-requirements-install
-    MOLECULE_GLOB='extensions/molecule/**/molecule.yml' uv run molecule test -s {{scenario}}
+molecule-test-one scenario: ansible-collection-install
+    ANSIBLE_HOME="$PWD/.ansible" MOLECULE_GLOB='extensions/molecule/**/molecule.yml' uv run molecule test -s {{scenario}}
+
+# Syntax-check every scenario's converge playbook
+molecule-syntax: ansible-collection-install
+    ANSIBLE_HOME="$PWD/.ansible" MOLECULE_GLOB='extensions/molecule/**/molecule.yml' uv run molecule syntax --all
 
 # List the Molecule scenarios
 molecule-list:
     MOLECULE_GLOB='extensions/molecule/**/molecule.yml' uv run molecule list
 
-# Build project-local Ansible collection
-ansible-collection-build:
-    mkdir -p .ansible/dist/
-    ansible-galaxy collection build --force --output-path .ansible/dist/ .
+# Backwards-compatible alias for the old collection build recipe
+ansible-collection-build: build-collection
 
 # Remove build artifacts
 clean:
-    rm -rf dist/ site/ .ansible/ .cache/ .molecule/ .ruff_cache/ .pytest_cache/ htmlcov/ .coverage ansible-navigator.log
-    find src/ tests/ -type f -name "*.pyc" -delete
-    find src/ tests/ -type d -name "__pycache__" -delete
+    rm -rf .ansible/ .molecule/ .tox/ .cache/ .pytest_cache/ .ruff_cache/ dist/ site/ .coverage htmlcov/
+    find . -type f -name "*.pyc" -not -path "./.venv/*" -delete
+    find . -type d -name "__pycache__" -not -path "./.venv/*" -delete
