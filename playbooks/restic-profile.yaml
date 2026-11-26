@@ -1,10 +1,8 @@
 ---
-- name: manage restic backup profiles
+- name: Manage restic backup profiles
   hosts: "{{ playbook_hosts | default('restic_profile_nodes') }}"
   gather_facts: true
   become: true
 
-  tasks:
-    - name: apply restic_profile role
-      ansible.builtin.import_role:
-        name: ak1ra_lab.restic_profile.restic_profile
+  roles:
+    - role: ak1ra_lab.restic_profile.restic_profile

@@ -1,26 +1,25 @@
 ---
 # ansible-playbook playbooks/go_build/restic-rest-server.yaml -e 'playbook_hosts=localhost'
-- name: execute go build restic/rest-server
+- name: Build and install restic-rest-server binary
   hosts: "{{ playbook_hosts | default('localhost') }}"
   gather_facts: false
   become: false
 
   tasks:
-    - name: build restic/rest-server binary on localhost
-      become: false
+    - name: Build restic-rest-server binary on localhost
       ansible.builtin.import_role:
         name: ak1ra_lab.general.go_build
       vars:
-        go_build_repo_url: "https://github.com/restic/rest-server.git"
-        go_build_repo_version: "master"
-        go_build_package: "."
-        go_build_output_name: "restic-rest-server"
+        go_build_repo_url: https://github.com/restic/rest-server.git
+        go_build_repo_version: "{{ restic_rest_server_go_build_repo_version | default('master') }}"
+        go_build_package: .
+        go_build_output_name: restic-rest-server
 
-    - name: copy restic-rest-server binary to /usr/local/bin
+    - name: Copy restic-rest-server binary to /usr/local/bin
       become: true
       ansible.builtin.copy:
         src: "{{ go_build_binary_path }}"
-        dest: "/usr/local/bin/restic-rest-server"
+        dest: /usr/local/bin/restic-rest-server
         mode: "0755"
         owner: root
         group: root

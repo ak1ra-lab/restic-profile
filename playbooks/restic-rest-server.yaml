@@ -1,10 +1,8 @@
 ---
-- name: setup restic-rest-server
+- name: Deploy restic-rest-server
   hosts: "{{ playbook_hosts | default('restic_rest_server') }}"
   gather_facts: true
   become: true
 
-  tasks:
-    - name: apply restic_rest_server role
-      ansible.builtin.import_role:
-        name: ak1ra_lab.restic_profile.restic_rest_server
+  roles:
+    - role: ak1ra_lab.restic_profile.restic_rest_server
