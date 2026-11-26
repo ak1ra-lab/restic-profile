@@ -1,69 +1,82 @@
 ---
-- name: assert target OS is supported
+- name: Assert target OS is supported
   vars:
-    _available_distro: ["debian", "redhat", "suse", "archlinux"]
+    _available_distro:
+      - debian
+      - redhat
+      - suse
+      - archlinux
   ansible.builtin.assert:
     that:
-      - (ansible_facts.os_family | lower) in _available_distro
+      - (ansible_facts['os_family'] | lower) in _available_distro
     fail_msg: >-
-      Unsupported OS family: {{ ansible_facts.os_family | default('unknown') }}.
+      Unsupported OS family: {{ ansible_facts['os_family'] | default('unknown') }}.
       This role supports {{ _available_distro | join(', ') }}.
 
-- name: assert restic_rest_server binary install source is supported
+- name: Assert restic_rest_server binary install source is supported
   vars:
-    _available_sources: ["package", "go_build", "existing"]
+    _available_sources:
+      - package
+      - go_build
+      - existing
   ansible.builtin.assert:
     that:
       - restic_rest_server_binary_install_source in _available_sources
     fail_msg: >-
       restic_rest_server_binary_install_source must be one of
       {{ _available_sources | join(', ') }} (got:
-      {{ restic_rest_server_binary_install_source | default('') | to_json }})
+      {{ restic_rest_server_binary_install_source | default('') | ansible.builtin.to_json }})
 
-- name: assert distro package is available when install_source is package
+- name: Assert distro package is available when install_source is package
   when: restic_rest_server_binary_install_source == 'package'
   ansible.builtin.assert:
     that:
       - restic_rest_server_pkg_name | length > 0
     fail_msg: >-
       restic_rest_server_binary_install_source is 'package' but the
-      restic-rest-server package is not available on {{ ansible_facts.os_family }}.
+      restic-rest-server package is not available on {{ ansible_facts['os_family'] }}.
       Set restic_rest_server_binary_install_source to 'go_build' instead.
 
-- name: assert restic_rest_server_listen is set
+- name: Assert restic_rest_server_listen is set
   ansible.builtin.assert:
     that:
       - restic_rest_server_listen is string
       - restic_rest_server_listen | length > 0
-    fail_msg: "restic_rest_server_listen must be a non-empty string (got: {{ restic_rest_server_listen | default('') | to_json }})"
+    fail_msg: >-
+      restic_rest_server_listen must be a non-empty string (got:
+      {{ restic_rest_server_listen | default('') | ansible.builtin.to_json }})
 
-- name: assert restic_rest_server_user is set
+- name: Assert restic_rest_server_user is set
   ansible.builtin.assert:
     that:
       - restic_rest_server_user is string
       - restic_rest_server_user | length > 0
-    fail_msg: "restic_rest_server_user must be a non-empty string (got: {{ restic_rest_server_user | default('') | to_json }})"
+    fail_msg: >-
+      restic_rest_server_user must be a non-empty string (got:
+      {{ restic_rest_server_user | default('') | ansible.builtin.to_json }})
 
-- name: assert restic_rest_server_group is set
+- name: Assert restic_rest_server_group is set
   ansible.builtin.assert:
     that:
       - restic_rest_server_group is string
       - restic_rest_server_group | length > 0
-    fail_msg: "restic_rest_server_group must be a non-empty string (got: {{ restic_rest_server_group | default('') | to_json }})"
+    fail_msg: >-
+      restic_rest_server_group must be a non-empty string (got:
+      {{ restic_rest_server_group | default('') | ansible.builtin.to_json }})
 
-- name: assert each htpasswd user entry with a non-empty name also has a password
+- name: Assert each htpasswd user entry with a non-empty name also has a password
+  when: htpasswd_user.name | default('') | length > 0
   ansible.builtin.assert:
     that:
       - htpasswd_user.password is defined
       - htpasswd_user.password | string | length > 0
     fail_msg: >-
-      htpasswd user {{ htpasswd_user.name | to_json }} has no password set.
+      htpasswd user {{ htpasswd_user.name | ansible.builtin.to_json }} has no password set.
       Every entry in restic_rest_server_htpasswd_users with a non-empty
       name must also provide a password (use Ansible Vault to protect
       the value).
   loop: "{{ restic_rest_server_htpasswd_users }}"
   loop_control:
     loop_var: htpasswd_user
-    label: "{{ htpasswd_user.name | default('') | to_json }}"
-  when: htpasswd_user.name | default('') | length > 0
+    label: "{{ htpasswd_user.name | default('') | ansible.builtin.to_json }}"
   no_log: true

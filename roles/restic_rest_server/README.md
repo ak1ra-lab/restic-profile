@@ -40,19 +40,26 @@ The complete annotated variable reference lives in
 ## Example
 
 ```yaml
-- name: deploy restic-rest-server
+- name: Deploy restic-rest-server
   hosts: backup_server
+  gather_facts: true
   become: true
-  tasks:
-    - name: apply the restic_rest_server role
-      ansible.builtin.import_role:
-        name: ak1ra_lab.restic_profile.restic_rest_server
+  roles:
+    - role: ak1ra_lab.restic_profile.restic_rest_server
       vars:
         restic_rest_server_htpasswd_users:
           - name: backup
             password: "{{ vault_rest_server_password }}"
         restic_rest_server_backup_dir: /srv/restic
 ```
+
+## Outbound facts and check mode
+
+- Sets `restic_rest_server_exec_path` (resolved binary path) and
+  `restic_rest_server_available` (boolean indicating the executable exists).
+- Supports `--check` mode on fresh hosts without failing on not-yet-installed
+  binaries; variable types and choices are validated via
+  `meta/argument_specs.yml`.
 
 See the [collection documentation](https://ak1ra-lab.github.io/restic-profile/)
 for TLS reverse-proxy examples and client-side repository configuration.

@@ -1,19 +1,21 @@
 ---
-- name: ensure restic-rest-server group exists
+- name: Ensure restic-rest-server group exists
   become: true
   ansible.builtin.group:
     name: "{{ restic_rest_server_group }}"
+    state: present
     system: true
 
-- name: ensure restic-rest-server user exists
+- name: Ensure restic-rest-server user exists
   become: true
   ansible.builtin.user:
     name: "{{ restic_rest_server_user }}"
     group: "{{ restic_rest_server_group }}"
+    state: present
     system: true
     create_home: false
 
-- name: ensure backup storage root exists
+- name: Ensure backup storage root exists
   become: true
   ansible.builtin.file:
     path: "{{ restic_rest_server_backup_dir }}"
@@ -22,28 +24,38 @@
     group: "{{ restic_rest_server_group }}"
     mode: "0750"
 
-- name: deploy restic-rest-server.service
+- name: Deploy restic-rest-server.service
   become: true
   ansible.builtin.template:
     src: restic-rest-server.service.j2
     dest: /etc/systemd/system/restic-rest-server.service
+    owner: root
+    group: root
     mode: "0644"
   notify:
-    - systemctl daemon-reload
+    - Reload systemd daemon for restic-rest-server
+    - Restart restic-rest-server
 
-- name: ensure /etc/restic-rest-server directory exists
+- name: Ensure restic-rest-server config and htpasswd directories exist
   become: true
   ansible.builtin.file:
-    path: /etc/restic-rest-server
+    path: "{{ _rest_server_dir }}"
     state: directory
     owner: root
     group: "{{ restic_rest_server_group }}"
     mode: "0750"
+  loop: >-
+    {{
+      ['/etc/restic-rest-server', (restic_rest_server_htpasswd_file | default('/etc/restic-rest-server/users.htpasswd')) | ansible.builtin.dirname]
+      | ansible.builtin.unique
+    }}
+  loop_control:
+    loop_var: _rest_server_dir
 
 # Seed an empty (comment-only) htpasswd file when none exists yet.
 # force: false guarantees the file is never overwritten once real entries
 # have been added by the htpasswd task below.
-- name: seed users.htpasswd from template if absent
+- name: Seed users.htpasswd file if absent
   become: true
   ansible.builtin.copy:
     src: users.htpasswd
@@ -56,26 +68,27 @@
 # Manage HTTP Basic Auth users in the htpasswd file.
 # Entries with an empty name are silently skipped so inventories can template or
 # conditionally construct the list without extra filtering tasks.
-- name: manage restic-rest-server htpasswd users
+- name: Manage restic-rest-server htpasswd users
+  when: htpasswd_user.name | default('') | length > 0
   become: true
   community.general.htpasswd:
     path: "{{ restic_rest_server_htpasswd_file }}"
     name: "{{ htpasswd_user.name }}"
     password: "{{ htpasswd_user.password }}"
     crypt_scheme: "{{ restic_rest_server_htpasswd_crypt_scheme }}"
+    state: present
     owner: root
     group: "{{ restic_rest_server_group }}"
     mode: "0640"
   loop: "{{ restic_rest_server_htpasswd_users }}"
   loop_control:
     loop_var: htpasswd_user
-    label: "{{ htpasswd_user.name | default('') | to_json }}"
-  when: htpasswd_user.name | default('') | length > 0
-  no_log: true
+    label: "{{ htpasswd_user.name | default('') | ansible.builtin.to_json }}"
   notify:
-    - restart restic-rest-server
+    - Restart restic-rest-server
+  no_log: true
 
-- name: deploy /etc/restic-rest-server/env
+- name: Deploy /etc/restic-rest-server/env
   become: true
   ansible.builtin.template:
     src: restic-rest-server.env.j2
@@ -84,11 +97,11 @@
     group: root
     mode: "0644"
   notify:
-    - restart restic-rest-server
+    - Restart restic-rest-server
 
-- name: enable and start restic-rest-server
-  become: true
+- name: Enable and start restic-rest-server
   when: restic_rest_server_available | ansible.builtin.bool
+  become: true
   ansible.builtin.systemd_service:
     name: restic-rest-server.service
     state: started

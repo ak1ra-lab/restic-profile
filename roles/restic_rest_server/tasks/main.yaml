@@ -1,24 +1,31 @@
 ---
-- name: load OS-specific variables
+- name: Gather minimal facts when play disabled fact gathering
+  when: ansible_facts['os_family'] is not defined
+  ansible.builtin.setup:
+    gather_subset:
+      - min
+
+- name: Load OS-specific variables
   ansible.builtin.include_vars: "{{ lookup('ansible.builtin.first_found', _include_vars_params) }}"
   vars:
     _include_vars_params:
       files:
-        - "{{ ansible_facts.os_family | lower }}.yml"
+        - "{{ ansible_facts['distribution'] | default('') | lower }}.yml"
+        - "{{ ansible_facts['os_family'] | lower }}.yml"
         - default.yml
       paths:
-        - vars
+        - "{{ role_path }}/vars"
 
 # Step 0: validate required variables and assumptions.
-- name: validate restic-rest-server configuration
+- name: Validate restic-rest-server configuration
   ansible.builtin.import_tasks: preflight.yaml
 
 # Step 1: install packages and detect the binary location.
 # Produces facts: restic_rest_server_available, restic_rest_server_exec_path
-- name: install and detect restic-rest-server
+- name: Install and detect restic-rest-server
   ansible.builtin.import_tasks: install.yaml
 
 # Step 2: manage the restic-rest-server daemon (user, unit file, optional start).
 # Depends on facts set in install.yaml.
-- name: configure restic-rest-server service
+- name: Configure restic-rest-server service
   ansible.builtin.import_tasks: service.yaml

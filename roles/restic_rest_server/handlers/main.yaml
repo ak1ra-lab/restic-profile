@@ -1,10 +1,10 @@
 ---
-- name: systemctl daemon-reload
+- name: Reload systemd daemon for restic-rest-server
   become: true
   ansible.builtin.systemd_service:
     daemon_reload: true
 
-- name: restart restic-rest-server
+- name: Restart restic-rest-server
   become: true
   ansible.builtin.systemd_service:
     name: restic-rest-server

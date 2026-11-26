@@ -1,0 +1,101 @@
+---
+argument_specs:
+  main:
+    short_description: Deploy and configure restic-rest-server under systemd
+    description:
+      - Installs restic-rest-server from a distribution package, a control-node go_build binary, or an existing binary.
+      - Configures the dedicated service account, backup storage directory, htpasswd authentication file, environment file, and hardened systemd unit.
+    author:
+      - ak1ra
+    options:
+      restic_rest_server_listen:
+        description:
+          - TCP or UNIX listen address passed to C(--listen).
+        type: str
+        default: ":8012"
+      restic_rest_server_append_only:
+        description:
+          - Enable rest-server C(--append-only) mode.
+        type: bool
+        default: true
+      restic_rest_server_private_repos:
+        description:
+          - Enable rest-server C(--private-repos) mode.
+        type: bool
+        default: true
+      restic_rest_server_htpasswd_file:
+        description:
+          - Path to the htpasswd authentication file on the managed host.
+        type: path
+        default: /etc/restic-rest-server/users.htpasswd
+      restic_rest_server_extra_args:
+        description:
+          - Extra CLI flags appended to the rest-server invocation.
+        type: str
+        default: ""
+      restic_rest_server_user:
+        description:
+          - System user that runs the restic-rest-server daemon.
+        type: str
+        default: restic-rest-server
+      restic_rest_server_group:
+        description:
+          - System group for the restic-rest-server daemon.
+        type: str
+        default: restic-rest-server
+      restic_rest_server_htpasswd_users:
+        description:
+          - List of HTTP Basic Auth user mappings (C(name) and C(password)) managed in the htpasswd file.
+        type: list
+        elements: dict
+        default: []
+        no_log: true
+      restic_rest_server_htpasswd_crypt_scheme:
+        description:
+          - Password hashing scheme passed to C(community.general.htpasswd).
+        type: str
+        default: bcrypt
+      restic_rest_server_backup_dir:
+        description:
+          - Local filesystem root directory where rest-server stores repositories.
+        type: path
+        default: /srv/restic
+      restic_rest_server_binary_install_source:
+        description:
+          - Install source for the restic-rest-server binary.
+        type: str
+        default: package
+        choices:
+          - package
+          - go_build
+          - existing
+      restic_rest_server_binary_install_path:
+        description:
+          - Destination or lookup path for C(go_build) and C(existing) install sources.
+        type: path
+        default: /usr/local/bin/restic-rest-server
+      restic_rest_server_go_build_repo_version:
+        description:
+          - Git ref used when building rest-server from source via C(go_build).
+        type: str
+        default: master
+      restic_rest_server_go_build_goos:
+        description:
+          - Target C(GOOS) for C(go_build).
+        type: str
+        default: linux
+      restic_rest_server_go_build_goarch:
+        description:
+          - Target C(GOARCH) for C(go_build).
+        type: str
+        default: amd64
+      restic_rest_server_go_build_static:
+        description:
+          - Disable CGO to build a static rest-server binary.
+        type: bool
+        default: true
+      restic_rest_server_go_build_ldflags:
+        description:
+          - Linker flags passed to C(go build).
+        type: str
+        default: "-s -w"

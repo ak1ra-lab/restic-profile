@@ -1,44 +1,45 @@
 ---
-- name: refresh apt cache
-  become: true
+- name: Refresh apt cache
   when:
-    - ansible_facts.os_family == 'Debian'
-    - restic_rest_server_binary_install_source == 'package'
+    - ansible_facts['os_family'] == 'Debian'
+    - restic_rest_server_binary_install_source == 'package' or (restic_rest_server_pkg_deps | length > 0)
+  become: true
   ansible.builtin.apt:
     update_cache: true
+    cache_valid_time: 3600
 
-- name: refresh dnf cache
-  become: true
+- name: Refresh dnf cache
   when:
-    - ansible_facts.os_family == 'RedHat'
-    - restic_rest_server_binary_install_source == 'package'
+    - ansible_facts['os_family'] == 'RedHat'
+    - restic_rest_server_binary_install_source == 'package' or (restic_rest_server_pkg_deps | length > 0)
+  become: true
   ansible.builtin.dnf:
     update_cache: true
 
-- name: refresh zypper cache
-  become: true
+- name: Refresh zypper cache
   when:
-    - ansible_facts.os_family == 'Suse'
-    - restic_rest_server_binary_install_source == 'package'
+    - ansible_facts['os_family'] == 'Suse'
+    - restic_rest_server_binary_install_source == 'package' or (restic_rest_server_pkg_deps | length > 0)
+  become: true
   community.general.zypper:
     update_cache: true
 
-- name: refresh pacman cache
-  become: true
+- name: Refresh pacman cache
   when:
-    - ansible_facts.os_family == 'Archlinux'
-    - restic_rest_server_binary_install_source == 'package'
+    - ansible_facts['os_family'] == 'Archlinux'
+    - restic_rest_server_binary_install_source == 'package' or (restic_rest_server_pkg_deps | length > 0)
+  become: true
   community.general.pacman:
     update_cache: true
 
-- name: install htpasswd Python dependencies
+- name: Install htpasswd Python dependencies
+  when: restic_rest_server_pkg_deps | length > 0
   become: true
   ansible.builtin.package:
     name: "{{ restic_rest_server_pkg_deps }}"
     state: present
-  when: restic_rest_server_pkg_deps | length > 0
 
-- name: install restic-rest-server via package manager
+- name: Install restic-rest-server via package manager
   when:
     - restic_rest_server_binary_install_source == 'package'
     - restic_rest_server_pkg_name | length > 0
@@ -47,7 +48,7 @@
     name: "{{ restic_rest_server_pkg_name }}"
     state: present
 
-- name: build restic-rest-server on control node
+- name: Build restic-rest-server on control node
   when: restic_rest_server_binary_install_source == 'go_build'
   ansible.builtin.include_role:
     name: ak1ra_lab.general.go_build
@@ -63,7 +64,7 @@
     go_build_static: "{{ restic_rest_server_go_build_static }}"
     go_build_ldflags: "{{ restic_rest_server_go_build_ldflags }}"
 
-- name: install go_build restic-rest-server binary
+- name: Install go_build restic-rest-server binary
   when: restic_rest_server_binary_install_source == 'go_build'
   become: true
   ansible.builtin.copy:
@@ -72,25 +73,31 @@
     owner: root
     group: root
     mode: "0755"
+  notify:
+    - Restart restic-rest-server
 
-- name: set restic-rest-server exec path
+- name: Set restic-rest-server exec path
   ansible.builtin.set_fact:
     restic_rest_server_exec_path: >-
       {{ restic_rest_server_pkg_binary_path
          if restic_rest_server_binary_install_source == 'package'
          else restic_rest_server_binary_install_path }}
 
-- name: check if restic-rest-server binary exists
+- name: Check if restic-rest-server binary exists
   ansible.builtin.stat:
     path: "{{ restic_rest_server_exec_path }}"
   register: _restic_rest_server_bin
 
-- name: set restic-rest-server available fact
+- name: Set restic-rest-server available fact
   ansible.builtin.set_fact:
-    restic_rest_server_available: "{{ _restic_rest_server_bin.stat.executable }}"
+    restic_rest_server_available: >-
+      {{ (_restic_rest_server_bin.stat.exists | default(false))
+         and (_restic_rest_server_bin.stat.executable | default(false)) }}
 
-- name: assert restic-rest-server binary exists for managed install sources
-  when: restic_rest_server_binary_install_source != 'existing'
+- name: Assert restic-rest-server binary exists for managed install sources
+  when:
+    - restic_rest_server_binary_install_source != 'existing'
+    - not ansible_check_mode
   ansible.builtin.assert:
     that:
       - restic_rest_server_available | ansible.builtin.bool
