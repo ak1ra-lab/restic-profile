@@ -31,8 +31,7 @@ exclude_paths:
   - extensions/molecule/shared/roles-requirements.yml
 
 # Rules to skip entirely.
-skip_list:
-  - name[casing]
+skip_list: []
 
 # Do not add a `kinds:` mapping back. The default kind detection already
 # covers every path in this repository, and remapping role `defaults/` or

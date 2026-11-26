@@ -34,6 +34,7 @@ build_ignore:
   - .ansible-lint
   - .cache
   - .copier-answers.yml
+  - .coverage
   - .editorconfig
   - .github
   - .gitignore
@@ -53,9 +54,11 @@ build_ignore:
   - dist
   - examples
   - extensions
+  - htmlcov
   - importer_result.json
   - inventory
   - justfile
+  - mkdocs.yml
   - playbooks/group_vars
   - playbooks/host_vars
   - playbooks/scripts
@@ -65,4 +68,5 @@ build_ignore:
   - site
   - tests
   - tests/output
+  - uv.lock
   - "*.tar.gz"

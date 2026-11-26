@@ -80,9 +80,17 @@ jobs:
           for path in \
             meta/runtime.yml \
             roles/restic_profile/README.md \
+            roles/restic_profile/meta/argument_specs.yml \
             roles/restic_rest_server/README.md \
+            roles/restic_rest_server/meta/argument_specs.yml \
             plugins/filter/deployment_plan.py \
+            plugins/filter/deployment_targets.yml \
+            plugins/filter/orphan_targets.yml \
+            plugins/filter/user_scope_users.yml \
+            plugins/modules/systemd_timer_state.py \
             playbooks/restic-profile.yaml \
+            playbooks/restic-rest-server.yaml \
+            src/restic_profile/cli.py \
             CHANGELOG.md; do
             tar -tzf "$TARBALL" | grep -qx "$path" || {
               echo "missing $path from the collection artifact" >&2
