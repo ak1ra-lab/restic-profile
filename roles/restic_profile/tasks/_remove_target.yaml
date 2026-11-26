@@ -1,9 +1,9 @@
 ---
 # Per-target artifact removal.
 # Called from remove.yaml / cleanup_orphans.yaml with loop var _target.
-# Assumes playbook-level become: true (runs as root).
 
-- name: find managed unit files for target
+- name: Find managed unit files for target removal
+  become: true
   ansible.builtin.find:
     paths: "{{ _target.unit_dir }}"
     patterns:
@@ -11,7 +11,7 @@
       - "{{ restic_profile_file_prefix }}*.timer"
   register: _restic_profile_target_found_units
 
-- name: stop and disable all managed timers for target
+- name: Stop and disable all managed timers for target
   become: true
   become_user: "{{ _target.user }}"
   ansible.builtin.systemd_service:
@@ -31,7 +31,8 @@
     loop_var: _found_unit
   failed_when: false
 
-- name: remove all managed unit files for target
+- name: Remove all managed unit files for target
+  become: true
   ansible.builtin.file:
     path: "{{ _found_unit.path }}"
     state: absent
@@ -39,13 +40,15 @@
   loop_control:
     loop_var: _found_unit
 
-- name: find all managed exclude files for target
+- name: Find all managed exclude files for target
+  become: true
   ansible.builtin.find:
     paths: "{{ _target.config_dir }}"
     patterns: "{{ restic_profile_file_prefix }}*.exclude"
   register: _restic_profile_target_found_excludes
 
-- name: remove all managed exclude files for target
+- name: Remove all managed exclude files for target
+  become: true
   ansible.builtin.file:
     path: "{{ _found_exclude.path }}"
     state: absent
@@ -53,13 +56,15 @@
   loop_control:
     loop_var: _found_exclude
 
-- name: find all managed env files for target
+- name: Find all managed env files for target
+  become: true
   ansible.builtin.find:
     paths: "{{ _target.config_dir }}"
     patterns: "{{ restic_profile_file_prefix }}*.env"
   register: _restic_profile_target_found_env
 
-- name: remove all managed env files for target
+- name: Remove all managed env files for target
+  become: true
   ansible.builtin.file:
     path: "{{ _found_env.path }}"
     state: absent
@@ -67,17 +72,19 @@
   loop_control:
     loop_var: _found_env
 
-- name: remove TOML config for target
+- name: Remove TOML config for target
+  become: true
   ansible.builtin.file:
     path: "{{ _target.config_file }}"
     state: absent
 
-- name: remove hooks directory for target
+- name: Remove hooks directory for target
+  become: true
   ansible.builtin.file:
     path: "{{ _target.hooks_dir }}"
     state: absent
 
-- name: systemctl daemon-reload for target
+- name: Reload systemd daemon after removing target
   become: true
   become_user: "{{ _target.user }}"
   ansible.builtin.systemd_service:

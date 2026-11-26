@@ -1,4 +1,6 @@
+#jinja2: lstrip_blocks: True, trim_blocks: True
 #!/bin/sh
+# {{ ansible_managed }}
 
 set -e
 set -u
@@ -11,38 +13,38 @@ fi
 if [ "$(id -u)" -eq 0 ]; then
     exec systemd-run \
 {% if restic_profile_systemd_cpu_quota | default('') != '' %}
-        --property=CPUQuota={{ restic_profile_systemd_cpu_quota }} \
+        --property=CPUQuota={{ restic_profile_systemd_cpu_quota | string | ansible.builtin.quote }} \
 {% endif %}
 {% if restic_profile_systemd_nice | default('') != '' %}
-        --property=Nice={{ restic_profile_systemd_nice }} \
+        --property=Nice={{ restic_profile_systemd_nice | string | ansible.builtin.quote }} \
 {% endif %}
 {% if restic_profile_systemd_io_scheduling_class | default('') != '' %}
-        --property=IOSchedulingClass={{ restic_profile_systemd_io_scheduling_class }} \
+        --property=IOSchedulingClass={{ restic_profile_systemd_io_scheduling_class | string | ansible.builtin.quote }} \
 {% if restic_profile_systemd_io_scheduling_priority | default('') != '' %}
-        --property=IOSchedulingPriority={{ restic_profile_systemd_io_scheduling_priority }} \
+        --property=IOSchedulingPriority={{ restic_profile_systemd_io_scheduling_priority | string | ansible.builtin.quote }} \
 {% endif %}
 {% endif %}
         --scope \
         --quiet \
-        --description=restic-profile\ scoped\ run \
-        -- {{ restic_profile_cli_link }} "$@"
+        --description='restic-profile scoped run' \
+        -- {{ restic_profile_cli_link | ansible.builtin.quote }} "$@"
 fi
 
 exec systemd-run \
     --user \
 {% if restic_profile_systemd_cpu_quota | default('') != '' %}
-    --property=CPUQuota={{ restic_profile_systemd_cpu_quota }} \
+    --property=CPUQuota={{ restic_profile_systemd_cpu_quota | string | ansible.builtin.quote }} \
 {% endif %}
 {% if restic_profile_systemd_nice | default('') != '' %}
-    --property=Nice={{ restic_profile_systemd_nice }} \
+    --property=Nice={{ restic_profile_systemd_nice | string | ansible.builtin.quote }} \
 {% endif %}
 {% if restic_profile_systemd_io_scheduling_class | default('') != '' %}
-    --property=IOSchedulingClass={{ restic_profile_systemd_io_scheduling_class }} \
+    --property=IOSchedulingClass={{ restic_profile_systemd_io_scheduling_class | string | ansible.builtin.quote }} \
 {% if restic_profile_systemd_io_scheduling_priority | default('') != '' %}
-    --property=IOSchedulingPriority={{ restic_profile_systemd_io_scheduling_priority }} \
+    --property=IOSchedulingPriority={{ restic_profile_systemd_io_scheduling_priority | string | ansible.builtin.quote }} \
 {% endif %}
 {% endif %}
     --scope \
     --quiet \
-    --description=restic-profile\ scoped\ run \
-    -- {{ restic_profile_cli_link }} "$@"
+    --description='restic-profile scoped run' \
+    -- {{ restic_profile_cli_link | ansible.builtin.quote }} "$@"

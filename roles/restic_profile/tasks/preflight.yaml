@@ -1,39 +1,54 @@
 ---
-- name: assert target OS is supported
+- name: Gather minimal facts when play disabled fact gathering
+  when: ansible_facts['os_family'] is not defined
+  ansible.builtin.setup:
+    gather_subset:
+      - min
+
+- name: Assert target OS is supported
   vars:
-    _available_distro: ["debian", "redhat", "suse", "archlinux"]
+    _available_distro:
+      - debian
+      - redhat
+      - suse
+      - archlinux
   ansible.builtin.assert:
     that:
-      - (ansible_facts.os_family | lower) in _available_distro
+      - (ansible_facts['os_family'] | lower) in _available_distro
     fail_msg: >-
-      Unsupported OS family: {{ ansible_facts.os_family | default('unknown') }}.
+      Unsupported OS family: {{ ansible_facts['os_family'] | default('unknown') }}.
       This role supports {{ _available_distro | join(', ') }}.
 
-- name: assert restic install source is supported
+- name: Assert restic install source is supported
   vars:
-    _available_sources: ["package", "go_build", "existing"]
+    _available_sources:
+      - package
+      - go_build
+      - existing
   ansible.builtin.assert:
     that:
       - restic_profile_restic_install_source in _available_sources
     fail_msg: >-
       restic_profile_restic_install_source must be one of
       {{ _available_sources | join(', ') }} (got:
-      {{ restic_profile_restic_install_source | default('') | to_json }})
+      {{ restic_profile_restic_install_source | default('') | ansible.builtin.to_json }})
 
-- name: assert restic_profile_state is supported
+- name: Assert restic_profile_state is supported
   vars:
-    _available_states: ["present", "absent"]
+    _available_states:
+      - present
+      - absent
   ansible.builtin.assert:
     that:
       - restic_profile_state in _available_states
     fail_msg: >-
       restic_profile_state must be one of
       {{ _available_states | join(', ') }} (got:
-      {{ restic_profile_state | default('') | to_json }})
+      {{ restic_profile_state | default('') | ansible.builtin.to_json }})
 
-- name: assert restic_profile mappings are dicts
+- name: Assert restic_profile mappings are dicts
   block:
-    - name: assert restic_profile_repositories is a dict
+    - name: Assert restic_profile_repositories is a dict
       ansible.builtin.assert:
         that:
           - restic_profile_repositories is mapping
@@ -41,7 +56,7 @@
           restic_profile_repositories must be a dict (mapping), got:
           {{ restic_profile_repositories | ansible.builtin.type_debug }}
 
-    - name: assert restic_profile_profiles is a dict
+    - name: Assert restic_profile_profiles is a dict
       ansible.builtin.assert:
         that:
           - restic_profile_profiles is mapping
@@ -49,7 +64,7 @@
           restic_profile_profiles must be a dict (mapping), got:
           {{ restic_profile_profiles | ansible.builtin.type_debug }}
 
-- name: assert each repository definition is valid
+- name: Assert each repository definition is valid
   ansible.builtin.assert:
     that:
       - _repository_item.key | string | length > 0
@@ -65,7 +80,7 @@
     label: "{{ _repository_item.key | default('<empty>') }}"
   no_log: true
 
-- name: assert each enabled profile definition is valid
+- name: Assert each enabled profile definition is valid
   when:
     - _profile_item.value.enabled | default(true) | ansible.builtin.bool
   ansible.builtin.assert:
@@ -89,9 +104,8 @@
   loop_control:
     loop_var: _profile_item
     label: "{{ _profile_item.key | default('<empty>') }}"
-  no_log: true
 
-- name: assert each enabled backup profile is valid
+- name: Assert each enabled backup profile is valid
   when:
     - _profile_item.value.enabled | default(true) | ansible.builtin.bool
     - _profile_item.value is mapping
@@ -107,9 +121,8 @@
   loop_control:
     loop_var: _profile_item
     label: "{{ _profile_item.key | default('<empty>') }}"
-  no_log: true
 
-- name: assert each enabled retention profile is valid
+- name: Assert each enabled retention profile is valid
   when:
     - _profile_item.value.enabled | default(true) | ansible.builtin.bool
     - _profile_item.value is mapping
@@ -133,9 +146,8 @@
   loop_control:
     loop_var: _profile_item
     label: "{{ _profile_item.key | default('<empty>') }}"
-  no_log: true
 
-- name: assert restic_profile_notify_configs is a dict
+- name: Assert restic_profile_notify_configs is a dict
   when: restic_profile_notify_configs | length > 0
   ansible.builtin.assert:
     that:
@@ -144,7 +156,7 @@
       restic_profile_notify_configs must be a dict (mapping), got:
       {{ restic_profile_notify_configs | ansible.builtin.type_debug }}
 
-- name: assert each notify config has a valid type
+- name: Assert each notify config has a valid type
   when: restic_profile_notify_configs | length > 0
   ansible.builtin.assert:
     that:
@@ -159,7 +171,7 @@
     label: "{{ _ncfg_item.key | default('<empty>') }}"
   no_log: true
 
-- name: assert notify_ref on profiles references an existing notify config
+- name: Assert notify_ref on profiles references an existing notify config
   when:
     - _pitem_nf.value.enabled | default(true) | ansible.builtin.bool
     - _pitem_nf.value.notify_ref is defined
@@ -174,12 +186,12 @@
   loop_control:
     loop_var: _pitem_nf
     label: "{{ _pitem_nf.key | default('<empty>') }}"
-  no_log: true
 
-- name: get passwd entries for user-scope target users
+- name: Gather passwd entries for user-scope target users
   ansible.builtin.getent:
     database: passwd
     key: "{{ _user_scope_user }}"
+    fail_key: "{{ restic_profile_state == 'present' }}"
   loop: >-
     {{
       restic_profile_profiles
@@ -188,28 +200,51 @@
   loop_control:
     loop_var: _user_scope_user
 
-- name: compute deployment targets
+- name: Compute deployment targets for present state
+  when: restic_profile_state == 'present'
   ansible.builtin.set_fact:
     _restic_profile_targets: >-
       {{
         restic_profile_profiles
         | ak1ra_lab.restic_profile.deployment_targets(
-            ansible_facts.getent_passwd | default({})
+            ansible_facts['getent_passwd'] | default({})
           )
       }}
 
-- name: stat previous deployment registry
+- name: Compute deployment targets for absent state
+  when: restic_profile_state == 'absent'
+  vars:
+    _existing_passwd: "{{ ansible_facts['getent_passwd'] | default({}) }}"
+    _absent_profiles: >-
+      {%- set _filtered = {} -%}
+      {%- for _pname, _pcfg in restic_profile_profiles.items() -%}
+        {%- if (_pcfg.systemd_scope | default('system')) != 'user'
+               or ((_pcfg.systemd_user | default('')) in _existing_passwd) -%}
+          {%- set _ = _filtered.update({_pname: _pcfg}) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ _filtered }}
+  ansible.builtin.set_fact:
+    _restic_profile_targets: >-
+      {{
+        _absent_profiles
+        | ak1ra_lab.restic_profile.deployment_targets(_existing_passwd)
+      }}
+
+- name: Stat previous deployment registry
+  become: true
   ansible.builtin.stat:
     path: "{{ restic_profile_registry_file }}"
   register: _restic_profile_registry_stat
 
-- name: read previous deployment registry
+- name: Read previous deployment registry
   when: _restic_profile_registry_stat.stat.exists
+  become: true
   ansible.builtin.slurp:
     src: "{{ restic_profile_registry_file }}"
   register: _restic_profile_registry_slurp
 
-- name: parse previously deployed targets
+- name: Parse previously deployed targets
   ansible.builtin.set_fact:
     _restic_profile_registered_targets: >-
       {{
@@ -218,9 +253,10 @@
         else []
       }}
 
-- name: detect leftover system-scope units without a registry entry
+- name: Detect leftover system-scope units without a registry entry
   when: >-
     'system:root' not in (_restic_profile_targets | map(attribute='key') | list)
+  become: true
   ansible.builtin.find:
     paths: /etc/systemd/system
     patterns:
@@ -228,7 +264,7 @@
       - "{{ restic_profile_file_prefix }}*.timer"
   register: _restic_profile_system_leftover
 
-- name: compute orphaned deployment targets
+- name: Compute orphaned deployment targets
   ansible.builtin.set_fact:
     _restic_profile_orphan_targets: >-
       {{
@@ -239,6 +275,6 @@
           )
       }}
 
-- name: compute full removal target set
+- name: Compute full removal target set
   ansible.builtin.set_fact:
     _restic_profile_removal_targets: "{{ _restic_profile_targets + _restic_profile_orphan_targets }}"

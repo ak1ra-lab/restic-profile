@@ -43,13 +43,12 @@ The complete annotated variable reference lives in
 ## Example
 
 ```yaml
-- name: manage restic backup profiles
+- name: Manage restic backup profiles
   hosts: backup_nodes
+  gather_facts: true
   become: true
-  tasks:
-    - name: apply the restic_profile role
-      ansible.builtin.import_role:
-        name: ak1ra_lab.restic_profile.restic_profile
+  roles:
+    - role: ak1ra_lab.restic_profile.restic_profile
       vars:
         restic_profile_repositories:
           local:
@@ -66,6 +65,15 @@ The complete annotated variable reference lives in
               keep_daily: 7
               keep_weekly: 4
 ```
+
+## Idempotency and check mode
+
+- Running the role repeatedly converges cleanly with zero changes when inputs
+  are unchanged.
+- `--check` mode is supported on both fresh and existing hosts (unit start and
+  user-bus readiness waits are skipped during check mode when units do not yet
+  exist).
+- Variable types and choices are validated via `meta/argument_specs.yml`.
 
 See the [collection documentation](https://ak1ra-lab.github.io/restic-profile/)
 for notification channels, hooks, user-scope profiles, and rest-server

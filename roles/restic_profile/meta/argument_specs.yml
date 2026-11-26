@@ -1,0 +1,138 @@
+---
+argument_specs:
+  main:
+    short_description: Deploy restic-profile CLI, TOML configuration, hooks, and systemd timers
+    description:
+      - Installs restic and the restic-profile CLI into a dedicated virtual environment.
+      - Renders per-target TOML configuration, repository credential env files, exclude files, and managed hook scripts.
+      - Manages system-scope and user-scope systemd service and timer units and cleans up orphaned targets.
+    author:
+      - ak1ra
+    options:
+      restic_profile_state:
+        description:
+          - Desired deployment state. Set to C(absent) to stop timers and remove all managed files.
+        type: str
+        default: present
+        choices:
+          - present
+          - absent
+      restic_profile_repositories:
+        description:
+          - Mapping of repository reference names to repository URLs, passwords, and backend credentials.
+        type: dict
+        default: {}
+        no_log: true
+      restic_profile_notify_configs:
+        description:
+          - Mapping of notification channel names to platform-specific notifier definitions.
+        type: dict
+        default: {}
+        no_log: true
+      restic_profile_profiles:
+        description:
+          - Mapping of profile names to backup, retention, schedule, hook, and systemd scope settings.
+        type: dict
+        default: {}
+      restic_profile_restic_binary:
+        description:
+          - Global path to the restic executable. Leave empty to resolve from PATH.
+        type: str
+        default: ""
+      restic_profile_no_cache:
+        description:
+          - Global C(--no-cache) toggle applied to all restic invocations unless overridden per profile.
+        type: bool
+        default: false
+      restic_profile_retry_lock:
+        description:
+          - Global C(--retry-lock) duration passed to restic invocations unless overridden per profile.
+        type: str
+        default: ""
+      restic_profile_unlock:
+        description:
+          - Run C(restic unlock) before backup or retention runs unless overridden per profile.
+        type: bool
+        default: false
+      restic_profile_systemd_cpu_quota:
+        description:
+          - Global systemd C(CPUQuota=) applied to generated services and the scope helper.
+        type: str
+        default: "100%"
+      restic_profile_systemd_nice:
+        description:
+          - Global systemd C(Nice=) value applied to generated services and the scope helper.
+        type: raw
+        default: ""
+      restic_profile_systemd_io_scheduling_class:
+        description:
+          - Global systemd C(IOSchedulingClass=) value.
+        type: str
+        default: ""
+        choices:
+          - ""
+          - realtime
+          - best-effort
+          - idle
+      restic_profile_systemd_io_scheduling_priority:
+        description:
+          - Global systemd C(IOSchedulingPriority=) value (0-7).
+        type: raw
+        default: ""
+      restic_profile_pip_install_source:
+        description:
+          - Source for installing C(restic-profile-cli) into the dedicated venv.
+        type: str
+        default: pypi
+        choices:
+          - local
+          - pypi
+      restic_profile_restic_install_source:
+        description:
+          - Source for installing the restic binary on the managed host.
+        type: str
+        default: package
+        choices:
+          - package
+          - go_build
+          - existing
+      restic_profile_restic_install_path:
+        description:
+          - Destination binary path used when C(restic_profile_restic_install_source=go_build).
+        type: path
+        default: /usr/local/bin/restic
+      restic_profile_restic_go_build_repo_version:
+        description:
+          - Git ref used when building restic from source via C(go_build).
+        type: str
+        default: master
+      restic_profile_restic_go_build_goos:
+        description:
+          - Target C(GOOS) for C(go_build).
+        type: str
+        default: linux
+      restic_profile_restic_go_build_goarch:
+        description:
+          - Target C(GOARCH) for C(go_build).
+        type: str
+        default: amd64
+      restic_profile_restic_go_build_static:
+        description:
+          - Disable CGO to produce a static restic binary via C(go_build).
+        type: bool
+        default: true
+      restic_profile_restic_go_build_ldflags:
+        description:
+          - Linker flags passed to C(go build).
+        type: str
+        default: "-s -w"
+      restic_profile_notify_template_dir:
+        description:
+          - Optional directory for custom Jinja2 notification report templates.
+        type: str
+        default: ""
+      restic_profile_notify_templates:
+        description:
+          - Mapping of custom notify template filenames to Jinja2 template contents.
+        type: dict
+        default: {}

@@ -1,5 +1,34 @@
 ---
-- name: deploy config for each deployment target
+- name: Ensure shared notify templates directory exists
+  when:
+    - restic_profile_notify_template_dir | default('') | length > 0
+    - restic_profile_notify_templates | default({}) | length > 0
+  become: true
+  ansible.builtin.file:
+    path: "{{ restic_profile_notify_template_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy shared notify report templates
+  when:
+    - restic_profile_notify_template_dir | default('') | length > 0
+    - restic_profile_notify_templates | default({}) | length > 0
+  become: true
+  ansible.builtin.copy:
+    content: "{{ _template_item.value }}"
+    dest: "{{ [restic_profile_notify_template_dir, _template_item.key] | ansible.builtin.path_join }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ restic_profile_notify_templates | ansible.builtin.dict2items }}"
+  loop_control:
+    loop_var: _template_item
+    label: "{{ _template_item.key }}"
+  no_log: true
+
+- name: Deploy config for each deployment target
   ansible.builtin.include_tasks: _config_target.yaml
   loop: "{{ _restic_profile_targets }}"
   loop_control:

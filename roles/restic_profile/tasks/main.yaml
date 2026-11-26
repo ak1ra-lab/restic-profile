@@ -1,27 +1,27 @@
 ---
-- name: run preflight checks
+- name: Run preflight checks
   ansible.builtin.import_tasks: preflight.yaml
 
-- name: remove orphaned deployment targets
+- name: Remove orphaned deployment targets
+  when: restic_profile_state == 'present'
   ansible.builtin.import_tasks: cleanup_orphans.yaml
-  when: restic_profile_state == 'present'
 
-- name: install restic and restic-profile CLI
+- name: Install restic and restic-profile CLI
+  when: restic_profile_state == 'present'
   ansible.builtin.import_tasks: install.yaml
-  when: restic_profile_state == 'present'
 
-- name: configure restic-profile
+- name: Configure restic-profile
+  when: restic_profile_state == 'present'
   ansible.builtin.import_tasks: config.yaml
-  when: restic_profile_state == 'present'
 
-- name: manage restic-profile systemd units
+- name: Manage restic-profile systemd units
+  when: restic_profile_state == 'present'
   ansible.builtin.import_tasks: service.yaml
-  when: restic_profile_state == 'present'
 
-- name: persist deployment registry
+- name: Persist deployment registry
+  when: restic_profile_state == 'present'
   ansible.builtin.import_tasks: persist_registry.yaml
-  when: restic_profile_state == 'present'
 
-- name: remove restic-profile
-  ansible.builtin.import_tasks: remove.yaml
+- name: Remove restic-profile
   when: restic_profile_state == 'absent'
+  ansible.builtin.import_tasks: remove.yaml

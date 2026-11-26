@@ -1,9 +1,8 @@
 ---
 # Per-target config deployment.
 # Called from config.yaml with loop var _target.
-# Assumes playbook-level become: true (runs as root).
 
-- name: compute deployment plan for target
+- name: Compute config deployment plan for target
   ansible.builtin.set_fact:
     _restic_profile_plan: >-
       {{
@@ -12,12 +11,14 @@
             restic_profile_repositories,
             _target.config_dir,
             restic_profile_file_prefix,
-            _target.profile_names
+            _target.profile_names,
+            _target.hooks_dir
           )
       }}
   no_log: true
 
-- name: ensure directories for target
+- name: Ensure directories for target
+  become: true
   ansible.builtin.file:
     path: "{{ _target_dir }}"
     state: directory
@@ -31,21 +32,57 @@
   loop_control:
     loop_var: _target_dir
 
-- name: deploy hook files for target profiles
-  when: restic_profile_profiles[_profile_name].enabled | default(true) | ansible.builtin.bool
-  ansible.builtin.include_tasks: hooks.yaml
-  loop: "{{ _target.profile_names }}"
+- name: Deploy copied hook scripts for target profiles
+  when: _hook_item.kind == 'script'
+  become: true
+  ansible.builtin.copy:
+    src: "{{ _hook_item.src }}"
+    dest: "{{ _hook_item.dest }}"
+    owner: "{{ _target.file_owner }}"
+    group: "{{ _target.file_group }}"
+    mode: "0750"
+  loop: "{{ _restic_profile_plan.hook_files }}"
   loop_control:
-    loop_var: _profile_name
-    label: "{{ _profile_name }}"
-  vars:
-    restic_profile_hook_profile_name: "{{ _profile_name }}"
-    restic_profile_hook_profile: "{{ restic_profile_profiles[_profile_name] }}"
-    restic_profile_hooks_dir: "{{ _target.hooks_dir }}"
-    _restic_profile_file_owner: "{{ _target.file_owner }}"
-    _restic_profile_file_group: "{{ _target.file_group }}"
+    loop_var: _hook_item
+    label: "{{ _hook_item.profile_name }}.{{ _hook_item.phase }}.script.{{ _hook_item.index }}"
+  no_log: true
 
-- name: deploy exclude files for target profiles
+- name: Deploy templated hook scripts for target profiles
+  when: _hook_item.kind == 'template'
+  become: true
+  ansible.builtin.template:
+    src: "{{ _hook_item.src }}"
+    dest: "{{ _hook_item.dest }}"
+    owner: "{{ _target.file_owner }}"
+    group: "{{ _target.file_group }}"
+    mode: "0750"
+  loop: "{{ _restic_profile_plan.hook_files }}"
+  loop_control:
+    loop_var: _hook_item
+    label: "{{ _hook_item.profile_name }}.{{ _hook_item.phase }}.template.{{ _hook_item.index }}"
+  no_log: true
+
+- name: Find managed hook files for target
+  become: true
+  ansible.builtin.find:
+    paths: "{{ _target.hooks_dir }}"
+    patterns: "{{ restic_profile_file_prefix }}*"
+    file_type: file
+  register: _restic_profile_target_hooks
+
+- name: Remove stale hook files for target
+  when:
+    - _found_hook.path not in _restic_profile_plan.expected_hook_paths
+  become: true
+  ansible.builtin.file:
+    path: "{{ _found_hook.path }}"
+    state: absent
+  loop: "{{ _restic_profile_target_hooks.files }}"
+  loop_control:
+    loop_var: _found_hook
+
+- name: Deploy exclude files for target profiles
+  become: true
   ansible.builtin.copy:
     content: "{{ _plan_exclude_item.profile.backup.exclude_file_content }}"
     dest: "{{ _plan_exclude_item.path }}"
@@ -58,41 +95,46 @@
     label: "{{ _plan_exclude_item.profile_name }}.exclude"
   no_log: true
 
-- name: find managed exclude files for target
+- name: Find managed exclude files for target
+  become: true
   ansible.builtin.find:
     paths: "{{ _target.config_dir }}"
     patterns: "{{ restic_profile_file_prefix }}*.exclude"
     file_type: file
   register: _restic_profile_target_excludes
 
-- name: remove stale exclude files for target
+- name: Remove stale exclude files for target
+  when:
+    - _found_exclude.path not in _restic_profile_plan.expected_exclude_paths
+  become: true
   ansible.builtin.file:
     path: "{{ _found_exclude.path }}"
     state: absent
   loop: "{{ _restic_profile_target_excludes.files }}"
   loop_control:
     loop_var: _found_exclude
-  when:
-    - _found_exclude.path not in (_restic_profile_plan.expected_exclude_paths)
 
-- name: find managed env files for target
+- name: Find managed env files for target
+  become: true
   ansible.builtin.find:
     paths: "{{ _target.config_dir }}"
     patterns: "{{ restic_profile_file_prefix }}*.env"
     file_type: file
   register: _restic_profile_target_env_files
 
-- name: remove stale env files for target
+- name: Remove stale env files for target
+  when:
+    - _found_env.path not in _restic_profile_plan.expected_env_paths
+  become: true
   ansible.builtin.file:
     path: "{{ _found_env.path }}"
     state: absent
   loop: "{{ _restic_profile_target_env_files.files }}"
   loop_control:
     loop_var: _found_env
-  when:
-    - _found_env.path not in (_restic_profile_plan.expected_env_paths)
 
-- name: deploy env files for target repositories
+- name: Deploy env files for target repositories
+  become: true
   ansible.builtin.template:
     src: etc/restic-profile/restic-profile.env.j2
     dest: "{{ _plan_env_item.path }}"
@@ -107,34 +149,8 @@
     restic_profile_config_dir: "{{ _target.config_dir }}"
   no_log: true
 
-- name: ensure notify templates directory for target
-  ansible.builtin.file:
-    path: "{{ restic_profile_notify_template_dir }}"
-    state: directory
-    owner: "{{ _target.file_owner }}"
-    group: "{{ _target.file_group }}"
-    mode: "0755"
-  when:
-    - restic_profile_notify_template_dir | default('') | length > 0
-    - restic_profile_notify_templates | default({}) | length > 0
-
-- name: deploy notify report templates for target
-  ansible.builtin.copy:
-    content: "{{ _template_item.value }}"
-    dest: "{{ [restic_profile_notify_template_dir, _template_item.key] | ansible.builtin.path_join }}"
-    owner: "{{ _target.file_owner }}"
-    group: "{{ _target.file_group }}"
-    mode: "0644"
-  loop: "{{ restic_profile_notify_templates | ansible.builtin.dict2items }}"
-  loop_control:
-    loop_var: _template_item
-    label: "{{ _template_item.key }}"
-  when:
-    - restic_profile_notify_template_dir | default('') | length > 0
-    - restic_profile_notify_templates | default({}) | length > 0
-  no_log: true
-
-- name: deploy restic-profile.toml for target
+- name: Deploy restic-profile.toml for target
+  become: true
   ansible.builtin.template:
     src: etc/restic-profile/restic-profile.toml.j2
     dest: "{{ _target.config_file }}"

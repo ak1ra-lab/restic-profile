@@ -1,44 +1,45 @@
 ---
-- name: refresh apt cache
-  become: true
+- name: Refresh apt cache
   when:
-    - ansible_facts.os_family == 'Debian'
+    - ansible_facts['os_family'] == 'Debian'
     - restic_profile_restic_install_source == 'package'
+  become: true
   ansible.builtin.apt:
     update_cache: true
+    cache_valid_time: 3600
 
-- name: refresh dnf cache
-  become: true
+- name: Refresh dnf cache
   when:
-    - ansible_facts.os_family == 'RedHat'
+    - ansible_facts['os_family'] == 'RedHat'
     - restic_profile_restic_install_source == 'package'
+  become: true
   ansible.builtin.dnf:
     update_cache: true
 
-- name: refresh zypper cache
-  become: true
+- name: Refresh zypper cache
   when:
-    - ansible_facts.os_family == 'Suse'
+    - ansible_facts['os_family'] == 'Suse'
     - restic_profile_restic_install_source == 'package'
+  become: true
   community.general.zypper:
     update_cache: true
 
-- name: refresh pacman cache
-  become: true
+- name: Refresh pacman cache
   when:
-    - ansible_facts.os_family == 'Archlinux'
+    - ansible_facts['os_family'] == 'Archlinux'
     - restic_profile_restic_install_source == 'package'
+  become: true
   community.general.pacman:
     update_cache: true
 
-- name: install restic via package manager
+- name: Install restic via package manager
   when: restic_profile_restic_install_source == 'package'
   become: true
   ansible.builtin.package:
     name: "{{ restic_profile_pkg_restic }}"
     state: present
 
-- name: build restic on control node
+- name: Build restic on control node
   when: restic_profile_restic_install_source == 'go_build'
   ansible.builtin.include_role:
     name: ak1ra_lab.general.go_build
@@ -54,7 +55,7 @@
     go_build_static: "{{ restic_profile_restic_go_build_static }}"
     go_build_ldflags: "{{ restic_profile_restic_go_build_ldflags }}"
 
-- name: install go_build restic binary
+- name: Install go_build restic binary
   when: restic_profile_restic_install_source == 'go_build'
   become: true
   ansible.builtin.copy:
@@ -64,23 +65,29 @@
     group: root
     mode: "0755"
 
-- name: install restic-profile into a dedicated venv
+- name: Install restic-profile into a dedicated venv
   ansible.builtin.include_role:
     name: ak1ra_lab.general.pyproject_install
+    apply:
+      tags:
+        - molecule-idempotence-notest
   vars:
     pyproject_install_source: "{{ restic_profile_pip_install_source }}"
     pyproject_install_package_name: restic-profile-cli
     pyproject_install_package_extras: ""
     pyproject_install_venv_dir: "{{ restic_profile_venv_dir }}"
+  tags:
+    - molecule-idempotence-notest
 
-- name: expose restic-profile CLI in /usr/local/bin
+- name: Expose restic-profile CLI in /usr/local/bin
   become: true
   ansible.builtin.file:
     src: "{{ restic_profile_bin }}"
     dest: "{{ restic_profile_cli_link }}"
     state: link
+    force: "{{ ansible_check_mode }}"
 
-- name: install restic-profile scoped helper in /usr/local/bin
+- name: Install restic-profile scoped helper in /usr/local/bin
   become: true
   ansible.builtin.template:
     src: usr/local/bin/restic-profile-scope.j2

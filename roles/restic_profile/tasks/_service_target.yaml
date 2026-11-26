@@ -1,18 +1,26 @@
 ---
 # Per-target systemd unit deployment.
 # Called from service.yaml with loop var _target.
-# Assumes playbook-level become: true (runs as root).
 # Systemctl --user tasks use become_user to act as the target user;
 # ansible.builtin.systemd_service handles XDG_RUNTIME_DIR automatically.
 
-- name: enable systemd lingering for user-scope target
+- name: Enable systemd lingering for user-scope target
   when: _target.is_user_scope | ansible.builtin.bool
   become: true
   ansible.builtin.command:
     cmd: "loginctl enable-linger {{ _target.user }}"
     creates: "{{ ['/var/lib/systemd/linger', _target.user] | ansible.builtin.path_join }}"
 
-- name: compute deployment plan for target
+- name: Wait for user systemd D-Bus socket
+  when:
+    - _target.is_user_scope | ansible.builtin.bool
+    - not ansible_check_mode
+  become: true
+  ansible.builtin.wait_for:
+    path: "/run/user/{{ _target.uid }}/bus"
+    timeout: 30
+
+- name: Compute service deployment plan for target
   ansible.builtin.set_fact:
     _restic_profile_plan: >-
       {{
@@ -21,12 +29,14 @@
             restic_profile_repositories,
             _target.config_dir,
             restic_profile_file_prefix,
-            _target.profile_names
+            _target.profile_names,
+            _target.hooks_dir
           )
       }}
   no_log: true
 
-- name: find managed unit files on disk for target
+- name: Find managed unit files on disk for target
+  become: true
   ansible.builtin.find:
     paths: "{{ _target.unit_dir }}"
     patterns:
@@ -34,7 +44,10 @@
       - "{{ restic_profile_file_prefix }}*.timer"
   register: _restic_profile_target_existing_units
 
-- name: stop and disable orphaned timers for target
+- name: Stop and disable orphaned timers for target
+  when: >-
+    (_found_unit | ansible.builtin.basename | ansible.builtin.regex_replace('\\.timer$', ''))
+    not in _restic_profile_plan.expected_unit_names
   become: true
   become_user: "{{ _target.user }}"
   ansible.builtin.systemd_service:
@@ -51,23 +64,23 @@
     }}
   loop_control:
     loop_var: _found_unit
-  when: >-
-    (_found_unit | ansible.builtin.basename | ansible.builtin.regex_replace('\\.timer$', ''))
-    not in (_restic_profile_plan.expected_unit_names)
   failed_when: false
 
-- name: remove orphaned unit files for target
+- name: Remove orphaned unit files for target
+  when: >-
+    (_found_unit.path | ansible.builtin.basename | ansible.builtin.regex_replace('\\.(service|timer)$', ''))
+    not in _restic_profile_plan.expected_unit_names
+  become: true
   ansible.builtin.file:
     path: "{{ _found_unit.path }}"
     state: absent
   loop: "{{ _restic_profile_target_existing_units.files }}"
   loop_control:
     loop_var: _found_unit
-  when: >-
-    (_found_unit.path | ansible.builtin.basename | ansible.builtin.regex_replace('\\.(service|timer)$', ''))
-    not in (_restic_profile_plan.expected_unit_names)
+  register: _restic_profile_orphan_unit_remove
 
-- name: ensure unit directory exists for target
+- name: Ensure unit directory exists for target
+  become: true
   ansible.builtin.file:
     path: "{{ _target.unit_dir }}"
     state: directory
@@ -75,7 +88,8 @@
     group: "{{ _target.file_group }}"
     mode: "0755"
 
-- name: deploy systemd service units for target
+- name: Deploy systemd service units for target
+  become: true
   ansible.builtin.template:
     src: etc/systemd/system/restic-profile.service.j2
     dest: "{{ [_target.unit_dir, _plan_unit_item.unit_name ~ '.service'] | ansible.builtin.path_join }}"
@@ -89,8 +103,9 @@
   vars:
     restic_profile_config_file: "{{ _target.config_file }}"
     _restic_profile_install_target: "{{ _target.install_target }}"
+  register: _restic_profile_service_deploy
 
-- name: check timer state for target profiles
+- name: Check timer state for target profiles
   become: true
   become_user: "{{ _target.user }}"
   ak1ra_lab.restic_profile.systemd_timer_state:
@@ -106,7 +121,13 @@
   register: _restic_profile_target_timer_state
   no_log: true
 
-- name: stop and disable unused timers for target
+- name: Stop and disable unused timers for target
+  when: >-
+    not _plan_unit_item.has_timer
+    and (
+      (_restic_profile_target_timer_state.state[_plan_unit_item.unit_name ~ '.timer'].active_state | default('')) == 'active'
+      or (_restic_profile_target_timer_state.state[_plan_unit_item.unit_name ~ '.timer'].unit_file_state | default('')) == 'enabled'
+    )
   become: true
   become_user: "{{ _target.user }}"
   ansible.builtin.systemd_service:
@@ -117,24 +138,25 @@
   loop: "{{ _restic_profile_plan.service_units }}"
   loop_control:
     loop_var: _plan_unit_item
-  when: >-
-    not _plan_unit_item.has_timer
-    and (
-      (_restic_profile_target_timer_state.state[_plan_unit_item.unit_name ~ '.timer'].active_state | default('')) == 'active'
-      or (_restic_profile_target_timer_state.state[_plan_unit_item.unit_name ~ '.timer'].unit_file_state | default('')) == 'enabled')
+    label: "{{ _plan_unit_item.unit_name }}.timer"
   no_log: true
 
-- name: remove timer files for profiles without on_calendar for target
+- name: Remove timer files for profiles without on_calendar for target
+  when: not _plan_unit_item.has_timer
+  become: true
   ansible.builtin.file:
     path: "{{ [_target.unit_dir, _plan_unit_item.unit_name ~ '.timer'] | ansible.builtin.path_join }}"
     state: absent
   loop: "{{ _restic_profile_plan.service_units }}"
   loop_control:
     loop_var: _plan_unit_item
-  when: not _plan_unit_item.has_timer
+    label: "{{ _plan_unit_item.unit_name }}.timer"
+  register: _restic_profile_timer_remove
   no_log: true
 
-- name: deploy systemd timer units for target
+- name: Deploy systemd timer units for target
+  when: _plan_unit_item.has_timer
+  become: true
   ansible.builtin.template:
     src: etc/systemd/system/restic-profile.timer.j2
     dest: "{{ [_target.unit_dir, _plan_unit_item.unit_name ~ '.timer'] | ansible.builtin.path_join }}"
@@ -145,10 +167,18 @@
   loop_control:
     loop_var: _plan_unit_item
     label: "{{ _plan_unit_item.unit_name }}.timer"
-  when: _plan_unit_item.has_timer
   register: _restic_profile_timer_deploy
 
-- name: stop timers with changed scheduling for target
+- name: Stop timers with changed scheduling for target
+  when:
+    - _plan_unit_item.has_timer
+    - (_restic_profile_target_timer_state.state[_plan_unit_item.unit_name ~ '.timer'].active_state | default('')) == 'active'
+    - >-
+      _restic_profile_timer_deploy.results
+      | selectattr('_plan_unit_item.unit_name', 'equalto', _plan_unit_item.unit_name)
+      | map(attribute='changed')
+      | first
+      | default(false)
   become: true
   become_user: "{{ _target.user }}"
   ansible.builtin.systemd_service:
@@ -160,24 +190,26 @@
   loop_control:
     loop_var: _plan_unit_item
     label: "{{ _plan_unit_item.unit_name }}.timer"
-  when:
-    - _plan_unit_item.has_timer
-    - (_restic_profile_target_timer_state.state[_plan_unit_item.unit_name ~ '.timer'].active_state | default('')) == 'active'
-    - (_restic_profile_timer_deploy.results
-       | selectattr('_plan_unit_item.unit_name', 'equalto', _plan_unit_item.unit_name)
-       | map(attribute='changed')
-       | first
-       | default(false))
   no_log: true
 
-- name: systemctl daemon-reload for target
+- name: Reload systemd daemon for target when unit files changed
+  when: >-
+    (_restic_profile_orphan_unit_remove.changed | default(false))
+    or (_restic_profile_service_deploy.changed | default(false))
+    or (_restic_profile_timer_remove.changed | default(false))
+    or (_restic_profile_timer_deploy.changed | default(false))
   become: true
   become_user: "{{ _target.user }}"
   ansible.builtin.systemd_service:
     daemon_reload: true
     scope: "{{ _target.scope_param }}"
 
-- name: start and enable timers for target
+- name: Start and enable timers for target
+  when:
+    - _plan_unit_item.has_timer
+    - >-
+      not ansible_check_mode
+      or (_restic_profile_target_timer_state.state[_plan_unit_item.unit_name ~ '.timer'].unit_file_state | default('')) != ''
   become: true
   become_user: "{{ _target.user }}"
   ansible.builtin.systemd_service:
@@ -189,5 +221,4 @@
   loop_control:
     loop_var: _plan_unit_item
     label: "{{ _plan_unit_item.unit_name }}.timer"
-  when: _plan_unit_item.has_timer
   no_log: true
