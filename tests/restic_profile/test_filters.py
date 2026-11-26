@@ -482,3 +482,136 @@ def test_orphans_dedup(filters: Any) -> None:
 
 def test_orphans_empty(filters: Any) -> None:
     assert filters.orphan_targets([], [], 0) == []
+
+
+# ---------------------------------------------------------------------------
+# unit_prefix, YAML None, validation, hooks, references, FilterModule
+# ---------------------------------------------------------------------------
+
+
+def test_plan_uses_custom_unit_prefix_for_exclude_env_and_hooks(filters: Any, repositories: dict) -> None:
+    profiles = {
+        "myapp": {
+            "repository_ref": "r1",
+            "notify_ref": "tg",
+            "enabled": True,
+            "on_calendar": "daily",
+            "backup": {
+                "sources": ["/srv/app"],
+                "exclude_file_content": "*.tmp\n",
+            },
+            "hooks": {
+                "before_scripts": ["hooks/stop-app.sh"],
+                "before_templates": ["hooks/my.j2.prep.py.j2"],
+                "after_scripts": ["hooks/noext"],
+            },
+        }
+    }
+    plan = filters.deployment_plan(profiles, repositories, CONFIG_DIR, "custom-")
+
+    assert plan["expected_unit_names"] == ["custom-myapp"]
+    assert plan["exclude_files"][0]["path"] == "/etc/restic-profile/custom-myapp.exclude"
+    assert plan["expected_exclude_paths"] == ["/etc/restic-profile/custom-myapp.exclude"]
+    assert plan["env_files"][0]["path"] == "/etc/restic-profile/custom-r1.env"
+    assert plan["expected_env_paths"] == ["/etc/restic-profile/custom-r1.env"]
+    assert plan["referenced_repositories"] == ["r1"]
+    assert plan["referenced_notify_refs"] == ["tg"]
+    assert plan["expected_hook_paths"] == [
+        "/etc/restic-profile/hooks.d/custom-myapp.before-01.sh",
+        "/etc/restic-profile/hooks.d/custom-myapp.before-02.py",
+        "/etc/restic-profile/hooks.d/custom-myapp.after-01.sh",
+    ]
+    assert plan["profile_hook_paths"] == {
+        "myapp": {
+            "before": [
+                "/etc/restic-profile/hooks.d/custom-myapp.before-01.sh",
+                "/etc/restic-profile/hooks.d/custom-myapp.before-02.py",
+            ],
+            "after": [
+                "/etc/restic-profile/hooks.d/custom-myapp.after-01.sh",
+            ],
+        }
+    }
+
+
+def test_plan_handles_yaml_null_values_cleanly(filters: Any, repositories: dict) -> None:
+    profiles = {
+        "p": {
+            "repository_ref": None,
+            "notify_ref": None,
+            "on_calendar": None,
+            "systemd_scope": None,
+            "enabled": True,
+        }
+    }
+    plan = filters.deployment_plan(profiles, repositories, CONFIG_DIR, UNIT_PREFIX)
+    assert plan["service_units"][0]["has_timer"] is False
+    assert plan["env_files"] == []
+    assert plan["referenced_repositories"] == []
+    assert plan["referenced_notify_refs"] == []
+
+    targets = filters.deployment_targets(profiles, {})
+    assert len(targets) == 1
+    assert targets[0]["key"] == "system:root"
+
+
+def test_targets_rejects_yaml_null_systemd_user(filters: Any, passwd: dict) -> None:
+    profiles = {
+        "p": {
+            "enabled": True,
+            "systemd_scope": "user",
+            "systemd_user": None,
+        }
+    }
+    with pytest.raises(filters.AnsibleFilterError, match="systemd_user"):
+        filters.deployment_targets(profiles, passwd)
+
+
+def test_targets_rejects_invalid_systemd_scope(filters: Any, passwd: dict) -> None:
+    profiles = {
+        "p": {
+            "enabled": True,
+            "systemd_scope": "users",
+        }
+    }
+    with pytest.raises(filters.AnsibleFilterError, match="invalid systemd_scope"):
+        filters.deployment_targets(profiles, passwd)
+
+
+def test_plan_rejects_unknown_repository_ref(filters: Any, repositories: dict) -> None:
+    profiles = {"p": {"repository_ref": "missing", "enabled": True}}
+    with pytest.raises(filters.AnsibleFilterError, match="unknown repository 'missing'"):
+        filters.deployment_plan(profiles, repositories, CONFIG_DIR, UNIT_PREFIX)
+
+
+def test_plan_rejects_invalid_boolean_string(filters: Any, repositories: dict) -> None:
+    profiles = {"p": {"repository_ref": "r1", "enabled": "maybe"}}
+    with pytest.raises(filters.AnsibleFilterError, match="Invalid boolean"):
+        filters.deployment_plan(profiles, repositories, CONFIG_DIR, UNIT_PREFIX)
+
+
+def test_plan_rejects_non_mapping_inputs(filters: Any, repositories: dict) -> None:
+    with pytest.raises(filters.AnsibleFilterError, match="profiles"):
+        filters.deployment_plan([], repositories, CONFIG_DIR, UNIT_PREFIX)
+    with pytest.raises(filters.AnsibleFilterError, match="repositories"):
+        filters.deployment_plan({}, [], CONFIG_DIR, UNIT_PREFIX)
+
+
+def test_targets_rejects_malformed_passwd_entry(filters: Any) -> None:
+    profiles = {"p": {"enabled": True, "systemd_scope": "user", "systemd_user": "alice"}}
+    with pytest.raises(filters.AnsibleFilterError, match="Malformed getent passwd"):
+        filters.deployment_targets(profiles, {"alice": ["alice", "1001"]})
+    with pytest.raises(filters.AnsibleFilterError, match="invalid home directory"):
+        filters.deployment_targets(profiles, {"alice": ["alice", "1001", "1001", "Alice", "", "/bin/sh"]})
+    with pytest.raises(filters.AnsibleFilterError, match="non-numeric UID"):
+        filters.deployment_targets(profiles, {"alice": ["alice", "abc", "1001", "Alice", "/home/alice", "/bin/sh"]})
+
+
+def test_filter_module_exports_all_four_filters(filters: Any) -> None:
+    exported = filters.FilterModule().filters()
+    assert set(exported.keys()) == {
+        "deployment_plan",
+        "deployment_targets",
+        "orphan_targets",
+        "user_scope_users",
+    }

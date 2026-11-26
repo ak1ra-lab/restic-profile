@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Deployment-plan and deployment-targets filters for the
 ak1ra_lab.restic_profile collection.
 
@@ -17,6 +18,7 @@ Both filters are pure Python and do not import Ansible at runtime (a fallback
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Mapping
 from typing import Any
 
 try:  # pragma: no cover - only inside Ansible runtime
@@ -30,15 +32,17 @@ except ImportError:  # pragma: no cover - pytest without Ansible
 DOCUMENTATION = r"""
 ---
 name: deployment_plan
+version_added: "0.1.0"
 short_description: Build the restic-profile deployment plan
 description:
-  - Compute the service units, exclude files, repository environment files and
-    expected paths from the role's profile and repository definitions.
+  - Compute the service units, exclude files, repository environment files,
+    managed hook files, referenced repository/notify names, and expected paths
+    from the role's profile and repository definitions.
   - The same plugin file also exports C(deployment_targets),
     C(orphan_targets) and C(user_scope_users), which group enabled profiles by
     systemd scope and user and compute the paths used for orphan cleanup.
 options:
-  profiles:
+  _input:
     description:
       - Profile definitions, normally C(restic_profile_profiles).
     type: dict
@@ -55,7 +59,7 @@ options:
     required: true
   unit_prefix:
     description:
-      - Prefix for generated systemd unit names.
+      - Prefix for generated systemd unit names and managed config/hook files.
     type: str
     required: true
   profile_names:
@@ -64,6 +68,12 @@ options:
       - When omitted, every enabled profile is included.
     type: list
     elements: str
+    required: false
+  hooks_dir:
+    description:
+      - Optional directory where managed hook scripts/templates are written.
+      - Defaults to C(<config_dir>/hooks.d).
+    type: str
     required: false
 author:
   - ak1ra
@@ -91,45 +101,78 @@ EXAMPLES = r"""
 """
 
 RETURN = r"""
-service_units:
-  description:
-    - One entry per enabled profile with the profile definition, unit name and
-      timer flags.
-  type: list
-  elements: dict
+_value:
+  description: Structured deployment plan for the selected profiles.
+  type: dict
   returned: always
-exclude_files:
-  description:
-    - Exclude files that must be written for profiles with
-      C(backup.exclude_file_content).
-  type: list
-  elements: dict
-  returned: always
-env_files:
-  description:
-    - Repository environment files, de-duplicated by C(repository_ref).
-  type: list
-  elements: dict
-  returned: always
-expected_unit_names:
-  description:
-    - Unit base names used for stale-file detection.
-  type: list
-  elements: str
-  returned: always
-expected_exclude_paths:
-  description:
-    - Absolute exclude-file paths used for stale-file detection.
-  type: list
-  elements: str
-  returned: always
-expected_env_paths:
-  description:
-    - Absolute repository environment-file paths used for stale-file detection.
-  type: list
-  elements: str
-  returned: always
+  contains:
+    service_units:
+      description:
+        - One entry per enabled profile with the profile definition, unit name
+          and timer flags.
+      type: list
+      elements: dict
+    exclude_files:
+      description:
+        - Exclude files that must be written for profiles with
+          C(backup.exclude_file_content).
+      type: list
+      elements: dict
+    env_files:
+      description:
+        - Repository environment files, de-duplicated by C(repository_ref).
+      type: list
+      elements: dict
+    hook_files:
+      description:
+        - Managed hook scripts and templates to deploy under C(hooks_dir).
+      type: list
+      elements: dict
+    profile_hook_paths:
+      description:
+        - Per-profile mapping of hook phase name to deployed hook file paths.
+      type: dict
+    referenced_repositories:
+      description:
+        - Unique repository names referenced by the enabled profiles in order.
+      type: list
+      elements: str
+    referenced_notify_refs:
+      description:
+        - Unique notify channel names referenced by the enabled profiles in order.
+      type: list
+      elements: str
+    expected_unit_names:
+      description:
+        - Unit base names used for stale-file detection.
+      type: list
+      elements: str
+    expected_exclude_paths:
+      description:
+        - Absolute exclude-file paths used for stale-file detection.
+      type: list
+      elements: str
+    expected_env_paths:
+      description:
+        - Absolute repository environment-file paths used for stale-file detection.
+      type: list
+      elements: str
+    expected_hook_paths:
+      description:
+        - Absolute managed hook file paths used for stale-file detection.
+      type: list
+      elements: str
 """
+
+_HOOK_PHASES = ("prevalidate", "before", "after", "failure", "success")
+_VALID_SCOPES = frozenset({"system", "user"})
+
+
+def _clean_str(value: Any, default: str = "") -> str:
+    """Return a stripped string for *value*, treating None as *default*."""
+    if value is None:
+        return default
+    return str(value).strip()
 
 
 def _truthy(value: Any, default: bool = True) -> bool:
@@ -146,7 +189,7 @@ def _truthy(value: Any, default: bool = True) -> bool:
             return True
         if lowered in {"false", "no", "off", "0"}:
             return False
-        return default
+        raise AnsibleFilterError(f"Invalid boolean value {value!r}")
     return bool(value)
 
 
@@ -155,12 +198,29 @@ def _join(*parts: str) -> str:
     return posixpath.join(*[p for p in parts if p != ""])
 
 
+def _hook_extension(src: str, *, strip_j2: bool = False) -> str:
+    """Derive the deployed hook filename extension from *src*."""
+    basename = posixpath.basename(src)
+    if strip_j2:
+        basename = basename.removesuffix(".j2")
+    if "." in basename:
+        return f".{basename.rsplit('.', 1)[1]}"
+    return ".sh"
+
+
+def _require_mapping(value: Any, name: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise AnsibleFilterError(f"Expected a mapping for '{name}', got {type(value).__name__}.")
+    return value
+
+
 def deployment_plan(
     profiles: dict[str, Any],
     repositories: dict[str, Any],
     config_dir: str,
     unit_prefix: str,
     profile_names: list[str] | None = None,
+    hooks_dir: str | None = None,
 ) -> dict[str, Any]:
     """Compute the deployment plan from profile and repository definitions.
 
@@ -176,11 +236,13 @@ def deployment_plan(
         Directory where exclude files and env files live
         (e.g. ``/etc/restic-profile``).
     unit_prefix:
-        Prefix for systemd unit names (e.g. ``restic-profile-``).
+        Prefix for systemd unit names and managed files (e.g. ``restic-profile-``).
     profile_names:
         Optional restriction - when given, only profiles whose names appear
-        in this list are included in the plan.  Used for per-target plans
-        when user scope is layered on top.  Defaults to all profiles.
+        in this list are included in the plan.  Defaults to all profiles.
+    hooks_dir:
+        Optional directory where managed hook scripts and templates are placed.
+        Defaults to ``<config_dir>/hooks.d``.
 
     Returns
     -------
@@ -188,36 +250,53 @@ def deployment_plan(
         ``service_units`` - list of ``{profile_name, profile, unit_name,
         timer_enabled, has_timer}``.  ``has_timer`` is ``True`` only when
         ``timer_enabled`` is truthy **and** ``on_calendar`` is non-empty.
-        ``exclude_files`` - list of ``{profile_name, path}`` for every
+        ``exclude_files`` - list of ``{profile_name, profile, path}`` for every
         enabled profile that defines ``backup.exclude_file_content``.
         ``env_files`` - list of ``{key, value, path}`` for each unique
         ``repository_ref`` referenced by enabled profiles, de-duplicated
         in first-seen order.
+        ``hook_files`` - list of ``{profile_name, phase, kind, src, dest, index}``
+        for each managed hook script/template.
+        ``profile_hook_paths`` - ``{profile_name: {phase: [dest_path, ...]}}``.
+        ``referenced_repositories`` - unique ``repository_ref`` names in order.
+        ``referenced_notify_refs`` - unique non-empty ``notify_ref`` names in order.
         ``expected_unit_names`` - list of unit base names (without
         ``.service``/``.timer`` suffix); used for stale-file detection.
         ``expected_exclude_paths`` - list of absolute paths; same purpose.
         ``expected_env_paths`` - list of absolute paths; same purpose.
+        ``expected_hook_paths`` - list of absolute hook file paths; same purpose.
     """
+    profiles_map = _require_mapping(profiles, "profiles")
+    repositories_map = _require_mapping(repositories, "repositories")
+    effective_hooks_dir = hooks_dir if hooks_dir is not None else _join(config_dir, _HOOKS_DIRNAME)
+
     plan: dict[str, Any] = {
         "service_units": [],
         "exclude_files": [],
         "env_files": [],
+        "hook_files": [],
+        "profile_hook_paths": {},
+        "referenced_repositories": [],
+        "referenced_notify_refs": [],
         "expected_unit_names": [],
         "expected_exclude_paths": [],
         "expected_env_paths": [],
+        "expected_hook_paths": [],
     }
 
     seen_refs: set[str] = set()
+    seen_notify_refs: set[str] = set()
 
-    for pname, profile in profiles.items():
+    for pname, profile in profiles_map.items():
         if profile_names is not None and pname not in profile_names:
             continue
-        if not _truthy(profile.get("enabled"), default=True):
+        profile_map = _require_mapping(profile, f"profiles.{pname}")
+        if not _truthy(profile_map.get("enabled"), default=True):
             continue
 
         # --- service unit descriptor ---
-        timer_enabled = _truthy(profile.get("timer_enabled"), default=True)
-        on_calendar = str(profile.get("on_calendar", "")).strip()
+        timer_enabled = _truthy(profile_map.get("timer_enabled"), default=True)
+        on_calendar = _clean_str(profile_map.get("on_calendar"))
         has_timer = timer_enabled and on_calendar != ""
         unit_name = f"{unit_prefix}{pname}"
 
@@ -233,11 +312,11 @@ def deployment_plan(
         plan["expected_unit_names"].append(unit_name)
 
         # --- exclude file (only when backup.exclude_file_content is non-empty) ---
-        backup = profile.get("backup")
-        if isinstance(backup, dict):
+        backup = profile_map.get("backup")
+        if isinstance(backup, Mapping):
             content = backup.get("exclude_file_content", "")
             if isinstance(content, str) and content:
-                exclude_path = _join(config_dir, f"restic-profile-{pname}.exclude")
+                exclude_path = _join(config_dir, f"{unit_prefix}{pname}.exclude")
                 plan["exclude_files"].append(
                     {
                         "profile_name": pname,
@@ -248,18 +327,74 @@ def deployment_plan(
                 plan["expected_exclude_paths"].append(exclude_path)
 
         # --- env file (one per unique repository_ref) ---
-        ref = str(profile.get("repository_ref", ""))
-        if ref and ref not in seen_refs:
-            seen_refs.add(ref)
-            env_path = _join(config_dir, f"restic-profile-{ref}.env")
-            plan["env_files"].append(
-                {
-                    "key": ref,
-                    "value": repositories.get(ref),
-                    "path": env_path,
-                }
-            )
-            plan["expected_env_paths"].append(env_path)
+        ref = _clean_str(profile_map.get("repository_ref"))
+        if ref:
+            if ref not in repositories_map:
+                raise AnsibleFilterError(f"Profile '{pname}' references unknown repository '{ref}'.")
+            if ref not in seen_refs:
+                seen_refs.add(ref)
+                plan["referenced_repositories"].append(ref)
+                env_path = _join(config_dir, f"{unit_prefix}{ref}.env")
+                plan["env_files"].append(
+                    {
+                        "key": ref,
+                        "value": repositories_map[ref],
+                        "path": env_path,
+                    }
+                )
+                plan["expected_env_paths"].append(env_path)
+
+        # --- referenced notify channel ---
+        notify_ref = _clean_str(profile_map.get("notify_ref"))
+        if notify_ref and notify_ref not in seen_notify_refs:
+            seen_notify_refs.add(notify_ref)
+            plan["referenced_notify_refs"].append(notify_ref)
+
+        # --- managed hook scripts & templates ---
+        hooks = profile_map.get("hooks")
+        if isinstance(hooks, Mapping):
+            profile_phases: dict[str, list[str]] = {}
+            for phase in _HOOK_PHASES:
+                scripts = hooks.get(f"{phase}_scripts") or []
+                templates = hooks.get(f"{phase}_templates") or []
+                phase_dests: list[str] = []
+                seq = 0
+                for src in scripts:
+                    seq += 1
+                    ext = _hook_extension(str(src), strip_j2=False)
+                    dest = _join(effective_hooks_dir, f"{unit_prefix}{pname}.{phase}-{seq:02d}{ext}")
+                    plan["hook_files"].append(
+                        {
+                            "profile_name": pname,
+                            "phase": phase,
+                            "kind": "script",
+                            "src": str(src),
+                            "dest": dest,
+                            "index": seq,
+                        }
+                    )
+                    plan["expected_hook_paths"].append(dest)
+                    phase_dests.append(dest)
+                for src in templates:
+                    seq += 1
+                    ext = _hook_extension(str(src), strip_j2=True)
+                    dest = _join(effective_hooks_dir, f"{unit_prefix}{pname}.{phase}-{seq:02d}{ext}")
+                    plan["hook_files"].append(
+                        {
+                            "profile_name": pname,
+                            "phase": phase,
+                            "kind": "template",
+                            "src": str(src),
+                            "dest": dest,
+                            "index": seq,
+                        }
+                    )
+                    plan["expected_hook_paths"].append(dest)
+                    phase_dests.append(dest)
+                if phase_dests:
+                    profile_phases[phase] = phase_dests
+            if profile_phases:
+                plan["profile_hook_paths"][pname] = profile_phases
 
     return plan
 
@@ -339,13 +474,19 @@ def _group_profiles_by_target(
     User-scope profiles must set ``systemd_user`` explicitly; a missing or
     empty value raises ``AnsibleFilterError``.
     """
+    profiles_map = _require_mapping(profiles, "profiles")
     buckets: dict[str, dict[str, Any]] = {}
-    for pname, profile in profiles.items():
-        if not _truthy(profile.get("enabled"), default=True):
+    for pname, profile in profiles_map.items():
+        profile_map = _require_mapping(profile, f"profiles.{pname}")
+        if not _truthy(profile_map.get("enabled"), default=True):
             continue
-        scope = str(profile.get("systemd_scope", "system"))
+        scope = _clean_str(profile_map.get("systemd_scope"), default="system") or "system"
+        if scope not in _VALID_SCOPES:
+            raise AnsibleFilterError(
+                f"Profile '{pname}' has invalid systemd_scope '{scope}' (expected 'system' or 'user')."
+            )
         if scope == "user":
-            user = str(profile.get("systemd_user", "")).strip()
+            user = _clean_str(profile_map.get("systemd_user"))
             if not user:
                 raise AnsibleFilterError(f"Profile '{pname}' has systemd_scope='user' but does not set systemd_user.")
         else:
@@ -388,19 +529,11 @@ def deployment_targets(
     profiles:
         The ``restic_profile_profiles`` dict.
     user_passwd:
-        ``getent passwd`` result (``ansible_facts.getent_passwd``).
+        ``getent passwd`` result (``ansible_facts['getent_passwd']``).
         Used to resolve ``home`` and ``uid`` for user-scope targets.
-        A missing entry raises ``AnsibleFilterError``.
-
-    Returns
-    -------
-    list of target dicts, each with keys: ``key``, ``scope``, ``user``,
-    ``profile_names``, ``is_user_scope``, ``home``, ``uid``,
-    ``file_owner``, ``file_group``, ``file_mode_secret``, ``config_dir``,
-    ``config_file``, ``hooks_dir``, ``state_dir``, ``unit_dir``,
-    ``install_target``, ``scope_param``.
+        A missing or malformed entry raises ``AnsibleFilterError``.
     """
-    passwd = user_passwd or {}
+    passwd = _require_mapping(user_passwd, "user_passwd") if user_passwd is not None else {}
     targets: list[dict[str, Any]] = []
     for raw in _group_profiles_by_target(profiles):
         scope = raw["scope"]
@@ -412,8 +545,15 @@ def deployment_targets(
                     f"Target user '{user}' (required by profiles: {', '.join(raw['profile_names'])})"
                     " not found on this host."
                 )
-            home = str(entry[4]) if len(entry) > 4 else ""
-            uid: int | str = int(entry[1]) if len(entry) > 1 else ""
+            if not isinstance(entry, (list, tuple)) or len(entry) <= 4:
+                raise AnsibleFilterError(f"Malformed getent passwd entry for user '{user}': {entry!r}")
+            home = _clean_str(entry[4])
+            if not home or not posixpath.isabs(home):
+                raise AnsibleFilterError(f"Target user '{user}' has invalid home directory {entry[4]!r}.")
+            try:
+                uid: int | str = int(entry[1])
+            except (TypeError, ValueError) as exc:
+                raise AnsibleFilterError(f"Target user '{user}' has non-numeric UID {entry[1]!r}.") from exc
         else:
             home = ""
             uid = ""
@@ -441,16 +581,6 @@ def orphan_targets(
     on disk (``system_leftover_count > 0``) and ``system:root`` is not a
     current target, a synthetic ``system:root`` fallback is appended so
     those stray units get cleaned up.  Duplicate keys are de-duplicated.
-
-    Parameters
-    ----------
-    current_targets:
-        Targets computed by ``deployment_targets`` for this run.
-    registered_targets:
-        Targets persisted from the previous run (from the registry file).
-    system_leftover_count:
-        Number of leftover system-scope unit files found on disk
-        (``find.matched`` count under ``/etc/systemd/system``).
     """
     current_keys = {t["key"] for t in current_targets}
     candidates: list[dict[str, Any]] = list(registered_targets or [])

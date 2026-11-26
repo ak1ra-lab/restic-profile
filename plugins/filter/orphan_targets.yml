@@ -1,0 +1,45 @@
+---
+DOCUMENTATION:
+  name: orphan_targets
+  version_added: "0.4.0"
+  short_description: Compute orphaned restic-profile deployment targets
+  description:
+    - Returns previously registered deployment targets that are no longer
+      present in the current run, plus a synthetic C(system:root) target when
+      leftover system-scope unit files exist on disk.
+  options:
+    _input:
+      description:
+        - Current targets computed by C(deployment_targets).
+      type: list
+      elements: dict
+      required: true
+    registered_targets:
+      description:
+        - Targets loaded from the persisted target registry file.
+      type: list
+      elements: dict
+      required: true
+    system_leftover_count:
+      description:
+        - Number of leftover system-scope unit files found on disk.
+      type: int
+      required: true
+  author:
+    - ak1ra
+
+EXAMPLES: |
+  - name: Compute orphaned deployment targets
+    ansible.builtin.set_fact:
+      restic_profile_orphans: >-
+        {{ current_targets
+           | ak1ra_lab.restic_profile.orphan_targets(
+               registered_targets,
+               leftover_system_units.matched | default(0)) }}
+
+RETURN:
+  _value:
+    description: De-duplicated list of orphaned target descriptors to tear down.
+    type: list
+    elements: dict
+    returned: always

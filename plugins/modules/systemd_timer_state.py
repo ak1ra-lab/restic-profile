@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Query systemd timer ActiveState / UnitFileState for a list of units.
 
 Replaces the ``ansible.builtin.command`` + ``register`` +
@@ -14,11 +15,12 @@ from ansible.module_utils.basic import AnsibleModule
 DOCUMENTATION = r"""
 ---
 module: systemd_timer_state
+version_added: "0.6.0"
 short_description: Query systemd timer ActiveState and UnitFileState
 description:
   - Runs C(systemctl show) for each supplied unit and returns a structured
-    C(state) dict keyed by unit name with C(active_state) and
-    C(unit_file_state) fields.
+    C(state) dict keyed by unit name with C(active_state), C(unit_file_state),
+    C(rc), and C(stderr) fields.
   - Read-only inspection module; never changes system state (C(changed=false)).
   - For user-scope units the module sets C(XDG_RUNTIME_DIR=/run/user/<uid>)
     so C(systemctl --user) can reach the user bus when run via become_user.
@@ -88,25 +90,37 @@ state:
           description: Return code from systemctl for this unit.
           type: int
           sample: 0
+        stderr:
+          description: Standard error returned by systemctl, if any.
+          type: str
+          sample: ""
 """
 
 
-def _query_unit(module: AnsibleModule, unit: str, scope: str, runtime_uid: str) -> dict[str, Any]:
+def _query_unit(
+    module: AnsibleModule,
+    systemctl: str,
+    unit: str,
+    scope: str,
+    runtime_uid: str,
+) -> dict[str, Any]:
     """Run ``systemctl show`` for one unit and parse its properties."""
-    systemctl = module.get_bin_path("systemctl", required=True)
     cmd: list[str] = [systemctl]
     environ_update: dict[str, str] = {}
     if scope == "user":
         cmd.append("--user")
         if runtime_uid:
             environ_update["XDG_RUNTIME_DIR"] = f"/run/user/{runtime_uid}"
-    cmd.extend(["show", "--property=ActiveState", "--property=UnitFileState", unit])
+    cmd.extend(["show", "--property=ActiveState", "--property=UnitFileState", "--", unit])
 
-    rc, stdout, _stderr = module.run_command(
+    rc, stdout, stderr = module.run_command(
         cmd,
         environ_update=environ_update,
         check_rc=False,
     )
+    stderr_text = stderr.strip()
+    if rc != 0 and stderr_text:
+        module.warn(f"systemctl show failed for {unit} (rc={rc}): {stderr_text}")
 
     active_state = ""
     unit_file_state = ""
@@ -120,6 +134,7 @@ def _query_unit(module: AnsibleModule, unit: str, scope: str, runtime_uid: str) 
         "active_state": active_state,
         "unit_file_state": unit_file_state,
         "rc": rc,
+        "stderr": stderr_text,
     }
 
 
@@ -139,11 +154,16 @@ def main() -> None:
 
     units = module.params["units"]
     scope = module.params["scope"]
-    runtime_uid = module.params["runtime_uid"]
+    runtime_uid = str(module.params["runtime_uid"]).strip()
+
+    if scope == "user" and runtime_uid and not runtime_uid.isdigit():
+        module.fail_json(msg=f"Invalid runtime_uid {runtime_uid!r}: must be a numeric UID.")
+
+    systemctl = module.get_bin_path("systemctl", required=True)
 
     state: dict[str, dict[str, Any]] = {}
     for unit in units:
-        state[unit] = _query_unit(module, unit, scope, runtime_uid)
+        state[unit] = _query_unit(module, systemctl, unit, scope, runtime_uid)
 
     module.exit_json(changed=False, state=state)
 

@@ -1,0 +1,28 @@
+---
+DOCUMENTATION:
+  name: user_scope_users
+  version_added: "0.4.0"
+  short_description: List unique usernames needed by user-scope restic profiles
+  description:
+    - Returns the unique C(systemd_user) names referenced by enabled
+      user-scope profiles in deterministic first-seen order.
+  options:
+    _input:
+      description:
+        - Profile definitions, normally C(restic_profile_profiles).
+      type: dict
+      required: true
+  author:
+    - ak1ra
+
+EXAMPLES: |
+  - name: Resolve unique user-scope accounts
+    ansible.builtin.set_fact:
+      restic_profile_users: "{{ restic_profile_profiles | ak1ra_lab.restic_profile.user_scope_users }}"
+
+RETURN:
+  _value:
+    description: Unique list of usernames for C(getent passwd) lookups.
+    type: list
+    elements: str
+    returned: always

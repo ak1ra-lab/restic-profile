@@ -1,0 +1,37 @@
+---
+DOCUMENTATION:
+  name: deployment_targets
+  version_added: "0.4.0"
+  short_description: Group enabled restic-profile definitions into deployment targets
+  description:
+    - Groups enabled profiles by C((systemd_scope, systemd_user)) and computes
+      the per-target configuration, hooks, state, and systemd unit paths.
+  options:
+    _input:
+      description:
+        - Profile definitions, normally C(restic_profile_profiles).
+      type: dict
+      required: true
+    user_passwd:
+      description:
+        - Output of C(ansible.builtin.getent) for the C(passwd) database,
+          normally C(ansible_facts['getent_passwd']).
+      type: dict
+      required: false
+  author:
+    - ak1ra
+
+EXAMPLES: |
+  - name: Compute deployment targets
+    ansible.builtin.set_fact:
+      restic_profile_targets: >-
+        {{ restic_profile_profiles
+           | ak1ra_lab.restic_profile.deployment_targets(
+               ansible_facts['getent_passwd'] | default({})) }}
+
+RETURN:
+  _value:
+    description: List of deployment target descriptors with resolved filesystem paths.
+    type: list
+    elements: dict
+    returned: always
