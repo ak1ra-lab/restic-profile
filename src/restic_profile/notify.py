@@ -5,15 +5,23 @@ import logging
 import os
 import socket
 import subprocess
+from collections import deque
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
 import jinja2
-from chaos_utils.notify.base import BaseNotifier
+from chaos_utils.notify.dingtalk import DingTalkBot
+from chaos_utils.notify.telegram import TelegramBot
+from chaos_utils.notify.wechat import WechatWorkBot
 
-from .config import NotifierConfig
+from .config import (
+    DingTalkNotifyConfig,
+    NotifierConfig,
+    TelegramNotifyConfig,
+    WechatWorkNotifyConfig,
+)
 
 if TYPE_CHECKING:
     from .config import Profile
@@ -93,7 +101,7 @@ def _format_duration(start: str, end: str) -> str:
     try:
         s = datetime.fromisoformat(start)
         e = datetime.fromisoformat(end)
-        sec = int((e - s).total_seconds())
+        sec = max(0, int((e - s).total_seconds()))
         if sec < 60:
             return f"{sec}s"
         m, s = divmod(sec, 60)
@@ -122,6 +130,35 @@ def _inject_notify_env(env_vars: dict[str, str]):
                 os.environ[key] = orig
 
 
+def _run_restic_query(
+    cmd: list[str],
+    *,
+    env: dict[str, str],
+    description: str,
+) -> str | None:
+    """Run a read-only restic query command and return stdout on success."""
+    try:
+        result = subprocess.run(
+            cmd,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        logger.warning("%s failed to execute: %s", description, exc)
+        return None
+    if result.returncode != 0:
+        logger.warning(
+            "%s failed (exit %s): %s",
+            description,
+            result.returncode,
+            (result.stderr or "").rstrip()[:200],
+        )
+        return None
+    return result.stdout
+
+
 def _query_snapshot(
     *,
     env: dict[str, str],
@@ -141,24 +178,12 @@ def _query_snapshot(
             cmd.extend(["--host", host])
         cmd.extend(["--latest", "1"])
 
-    result = subprocess.run(
-        cmd,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        detail = snapshot_id or f"tag={tag} host={host}"
-        logger.warning(
-            "restic snapshots (%s) failed (exit %s): %s",
-            detail,
-            result.returncode,
-            (result.stderr or "").rstrip()[:200],
-        )
+    detail = snapshot_id or f"tag={tag} host={host}"
+    stdout = _run_restic_query(cmd, env=env, description=f"restic snapshots ({detail})")
+    if stdout is None:
         return None
     try:
-        snapshots = json.loads(result.stdout)
+        snapshots = json.loads(stdout)
     except json.JSONDecodeError:
         logger.warning("Failed to parse restic snapshots JSON")
         return None
@@ -175,7 +200,7 @@ def _query_largest_files(
 ) -> list[ResticFileNode]:
     if limit <= 0:
         return []
-    result = subprocess.run(
+    stdout = _run_restic_query(
         [
             restic_executable,
             *global_args,
@@ -186,20 +211,12 @@ def _query_largest_files(
             snapshot_id,
         ],
         env=env,
-        capture_output=True,
-        text=True,
-        check=False,
+        description=f"restic ls (snapshot {snapshot_id})",
     )
-    if result.returncode != 0:
-        logger.warning(
-            "restic ls (snapshot %s) failed (exit %s): %s",
-            snapshot_id,
-            result.returncode,
-            (result.stderr or "").rstrip()[:200],
-        )
+    if stdout is None:
         return []
-    files: list[ResticFileNode] = []
-    for line in result.stdout.strip().splitlines():
+    files: deque[ResticFileNode] = deque(maxlen=limit)
+    for line in stdout.strip().splitlines():
         if not line:
             continue
         try:
@@ -208,7 +225,7 @@ def _query_largest_files(
             continue
         if entry.get("type") == "file":
             files.append(entry)
-    return files[-limit:][::-1]
+    return list(reversed(files))
 
 
 def _query_snapshot_diff(
@@ -219,7 +236,7 @@ def _query_snapshot_diff(
     restic_executable: str,
     global_args: list[str],
 ) -> ResticDiffResult | None:
-    result = subprocess.run(
+    stdout = _run_restic_query(
         [
             restic_executable,
             *global_args,
@@ -229,22 +246,13 @@ def _query_snapshot_diff(
             snapshot_id,
         ],
         env=env,
-        capture_output=True,
-        text=True,
-        check=False,
+        description=f"restic diff ({parent_id} .. {snapshot_id})",
     )
-    if result.returncode != 0:
-        logger.warning(
-            "restic diff (%s .. %s) failed (exit %s): %s",
-            parent_id,
-            snapshot_id,
-            result.returncode,
-            (result.stderr or "").rstrip()[:200],
-        )
+    if stdout is None:
         return None
     changes: list[ResticDiffChange] = []
     statistics: ResticDiffStatistics = {}
-    for line in result.stdout.strip().splitlines():
+    for line in stdout.strip().splitlines():
         if not line:
             continue
         try:
@@ -264,22 +272,15 @@ def _query_repo_stats(
     restic_executable: str,
     global_args: list[str],
 ) -> ResticRepoStats | None:
-    result = subprocess.run(
+    stdout = _run_restic_query(
         [restic_executable, *global_args, "--json", "stats"],
         env=env,
-        capture_output=True,
-        text=True,
-        check=False,
+        description="restic stats (repo)",
     )
-    if result.returncode != 0:
-        logger.warning(
-            "restic stats (repo) failed (exit %s): %s",
-            result.returncode,
-            (result.stderr or "").rstrip()[:200],
-        )
+    if stdout is None:
         return None
     try:
-        return json.loads(result.stdout)
+        return json.loads(stdout)
     except json.JSONDecodeError:
         logger.warning("Failed to parse restic stats JSON for repo")
         return None
@@ -293,6 +294,7 @@ def _build_success_facts(
     *,
     diff_data: ResticDiffResult | None = None,
     repo_stats: ResticRepoStats | None = None,
+    diff_limit: int | None = None,
 ) -> dict[str, object]:
     summary = snapshot.get("summary", {})
     facts: dict[str, object] = {
@@ -319,6 +321,8 @@ def _build_success_facts(
     if diff_data and diff_data.get("statistics"):
         diff_stats = diff_data["statistics"]
         diff_changes = diff_data.get("changes", [])
+        if diff_limit is not None:
+            diff_changes = diff_changes[:diff_limit] if diff_limit > 0 else []
         added = diff_stats.get("added", {})
         removed = diff_stats.get("removed", {})
         facts["diff_has_parent"] = True
@@ -390,18 +394,22 @@ def _dispatch_formatted(
     markdown: str,
 ) -> None:
     logger.info("Notify report:\n%s", markdown)
-    bot: BaseNotifier = notifier_config.build()
-    nt = notifier_config.type
-    extra_kwargs: dict[str, object] = getattr(notifier_config, "send_kwargs", {})
 
-    if nt == "dingtalk":
-        bot.send_markdown(title, markdown)  # type: ignore
-    elif nt == "telegram":
-        bot.send_rich_message(markdown=markdown, **extra_kwargs)  # type: ignore
-    elif nt == "wechat":
-        bot.send_markdown_v2(markdown)  # type: ignore
+    if isinstance(notifier_config, DingTalkNotifyConfig):
+        bot = DingTalkBot(access_token=notifier_config.access_token, secret=notifier_config.secret)
+        bot.send_markdown(title, markdown)
+    elif isinstance(notifier_config, TelegramNotifyConfig):
+        bot = TelegramBot(
+            token=notifier_config.token,
+            chat_id=notifier_config.chat_id,
+            timeout=notifier_config.timeout,
+        )
+        bot.send_rich_message(markdown=markdown, **notifier_config.send_kwargs)
+    elif isinstance(notifier_config, WechatWorkNotifyConfig):
+        bot = WechatWorkBot(key=notifier_config.key)
+        bot.send_markdown_v2(markdown)
     else:
-        bot.send(markdown)
+        raise TypeError(f"Unsupported notifier config: {type(notifier_config).__name__}")
 
 
 def try_notify_success(
@@ -413,105 +421,104 @@ def try_notify_success(
     global_args: list[str],
 ) -> None:
     """Send a success notification for *profile*."""
-    if profile.resolved_notifier is None:
-        return
-
-    host = socket.gethostname()
-    tag = profile.tag
-
-    snap = _query_snapshot(
-        snapshot_id=snapshot_id,
-        tag=tag,
-        host=host,
-        env=env,
-        restic_executable=restic_executable,
-        global_args=global_args,
-    )
-
-    if not snap:
-        logger.warning(
-            "No snapshot data available for success notification (profile %s)",
-            profile.name,
-        )
-        return
-
-    snap_id = snap.get("id", "latest")
     notifier = profile.resolved_notifier
-    limit = max(notifier.top_files_limit, 0)
-    largest_files = _query_largest_files(
-        snap_id,
-        env=env,
-        restic_executable=restic_executable,
-        global_args=global_args,
-        limit=limit,
-    )
+    if notifier is None:
+        return
 
-    parent_id = snap.get("parent")
-    diff_data: ResticDiffResult | None = None
-    if parent_id:
-        diff_data = _query_snapshot_diff(
-            parent_id,
-            snap_id,
+    try:
+        host = socket.gethostname()
+        tag = profile.tag
+
+        snap = _query_snapshot(
+            snapshot_id=snapshot_id,
+            tag=tag,
+            host=host,
             env=env,
             restic_executable=restic_executable,
             global_args=global_args,
         )
-        if not diff_data:
-            diff_data = None
 
-    repo_stats = _query_repo_stats(
-        env=env,
-        restic_executable=restic_executable,
-        global_args=global_args,
-    )
+        if not snap:
+            logger.warning(
+                "No snapshot data available for success notification (profile %s)",
+                profile.name,
+            )
+            return
 
-    facts = _build_success_facts(
-        snap,
-        largest_files,
-        host,
-        profile.name,
-        diff_data=diff_data,
-        repo_stats=repo_stats,
-    )
+        snap_id = snap.get("id", "latest")
+        limit = max(notifier.top_files_limit, 0)
+        largest_files = _query_largest_files(
+            snap_id,
+            env=env,
+            restic_executable=restic_executable,
+            global_args=global_args,
+            limit=limit,
+        )
 
-    markdown = _render_notify_template(
-        "notify_success.md.j2",
-        facts,
-        template_dir=profile.resolved_template_dir or None,
-    )
+        parent_id = snap.get("parent")
+        diff_data: ResticDiffResult | None = None
+        if parent_id:
+            diff_data = _query_snapshot_diff(
+                parent_id,
+                snap_id,
+                env=env,
+                restic_executable=restic_executable,
+                global_args=global_args,
+            )
 
-    with _inject_notify_env(notifier.env):
-        try:
+        repo_stats = _query_repo_stats(
+            env=env,
+            restic_executable=restic_executable,
+            global_args=global_args,
+        )
+
+        facts = _build_success_facts(
+            snap,
+            largest_files,
+            host,
+            profile.name,
+            diff_data=diff_data,
+            repo_stats=repo_stats,
+            diff_limit=limit,
+        )
+
+        markdown = _render_notify_template(
+            "notify_success.md.j2",
+            facts,
+            template_dir=profile.resolved_template_dir or None,
+        )
+
+        with _inject_notify_env(notifier.env):
             _dispatch_formatted(
                 notifier,
                 title=f"restic Backup Succeeded - {profile.name}",
                 markdown=markdown,
             )
-        except Exception:  # notifications are best-effort
-            logger.exception("Failed to send success notification for profile %s", profile.name)
+    except Exception:  # notifications are best-effort
+        logger.exception("Failed to send success notification for profile %s", profile.name)
 
 
 def try_notify_failure(profile: Profile, error_msg: str) -> None:
     """Send a failure notification for *profile*."""
-    if profile.resolved_notifier is None:
+    notifier = profile.resolved_notifier
+    if notifier is None:
         return
 
-    host = socket.gethostname()
-    facts = _build_failure_facts(error_msg, host, profile.name)
-    notifier = profile.resolved_notifier
+    try:
+        host = socket.gethostname()
+        facts = _build_failure_facts(error_msg, host, profile.name)
 
-    markdown = _render_notify_template(
-        "notify_failure.md.j2",
-        facts,
-        template_dir=profile.resolved_template_dir or None,
-    )
+        markdown = _render_notify_template(
+            "notify_failure.md.j2",
+            facts,
+            template_dir=profile.resolved_template_dir or None,
+        )
 
-    with _inject_notify_env(notifier.env):
-        try:
+        with _inject_notify_env(notifier.env):
             _dispatch_formatted(
                 notifier,
                 title=f"restic Backup Failed - {profile.name}",
                 markdown=markdown,
             )
-        except Exception:  # do not mask the original failure
-            logger.exception("Failed to send failure notification for profile %s", profile.name)
+    except Exception:  # do not mask the original failure
+        logger.exception("Failed to send failure notification for profile %s", profile.name)

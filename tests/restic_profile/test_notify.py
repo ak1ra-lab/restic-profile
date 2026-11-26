@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from restic_profile.notify import (  # type: ignore[import-not-found]
+from restic_profile.config import (
+    BackupConfig,
+    DingTalkNotifyConfig,
+    Profile,
+    Repository,
+    TelegramNotifyConfig,
+    WechatWorkNotifyConfig,
+)
+from restic_profile.notify import (
     _build_failure_facts,
     _build_success_facts,
     _dispatch_formatted,
@@ -15,6 +24,7 @@ from restic_profile.notify import (  # type: ignore[import-not-found]
     _format_ts,
     _human_bytes,
     _inject_notify_env,
+    _query_largest_files,
     _query_repo_stats,
     _query_snapshot,
     _query_snapshot_diff,
@@ -76,22 +86,32 @@ def test_fmt_duration_invalid():
     assert _format_duration("", "") == ""
 
 
-def test_inject_notify_env_sets_and_restores():
+def test_fmt_duration_negative_clamps_to_zero():
+    assert (
+        _format_duration(
+            "2024-01-15T08:35:30+08:00",
+            "2024-01-15T08:30:00+08:00",
+        )
+        == "0s"
+    )
+
+
+def test_inject_notify_env_sets_and_restores(monkeypatch: pytest.MonkeyPatch):
     import os
 
+    monkeypatch.delenv("TEST_NOTIFY_FOO", raising=False)
     with _inject_notify_env({"TEST_NOTIFY_FOO": "bar"}):
         assert os.environ.get("TEST_NOTIFY_FOO") == "bar"
     assert os.environ.get("TEST_NOTIFY_FOO") is None
 
 
-def test_inject_notify_env_restores_original():
+def test_inject_notify_env_restores_original(monkeypatch: pytest.MonkeyPatch):
     import os
 
-    os.environ["TEST_NOTIFY_ORIG"] = "original"
+    monkeypatch.setenv("TEST_NOTIFY_ORIG", "original")
     with _inject_notify_env({"TEST_NOTIFY_ORIG": "override"}):
         assert os.environ["TEST_NOTIFY_ORIG"] == "override"
     assert os.environ["TEST_NOTIFY_ORIG"] == "original"
-    del os.environ["TEST_NOTIFY_ORIG"]
 
 
 def _make_minimal_snapshot():
@@ -267,7 +287,18 @@ def test_render_success_no_largest_files():
     facts = _build_success_facts(snapshot, [], "test-host", "myapp")
     text = _render_notify_template("notify_success.md.j2", facts)
 
-    assert "Largest Files" not in text
+    assert "largest files" not in text.lower()
+
+
+def test_build_success_facts_applies_diff_limit():
+    snapshot = _make_minimal_snapshot()
+    diff_data = _make_minimal_diff_data()
+
+    limited = _build_success_facts(snapshot, [], "test-host", "myapp", diff_data=diff_data, diff_limit=1)
+    assert limited["diff_changes"] == [("+", "/data/new.log")]
+
+    zero = _build_success_facts(snapshot, [], "test-host", "myapp", diff_data=diff_data, diff_limit=0)
+    assert zero["diff_changes"] == []
 
 
 def test_render_success_no_tags():
@@ -298,63 +329,113 @@ def test_render_failure_template():
 
 
 def test_dispatch_formatted_dingtalk():
-    notifier_config = MagicMock()
-    notifier_config.type = "dingtalk"
-    bot_mock = MagicMock()
-    notifier_config.build.return_value = bot_mock
+    notifier_config = DingTalkNotifyConfig(access_token="tok", secret="sec")
 
-    _dispatch_formatted(
-        notifier_config,
-        title="test",
-        markdown="**markdown**",
-    )
-    bot_mock.send_markdown.assert_called_once_with("test", "**markdown**")
+    with patch("restic_profile.notify.DingTalkBot") as bot_cls:
+        _dispatch_formatted(
+            notifier_config,
+            title="test",
+            markdown="**markdown**",
+        )
+    bot_cls.assert_called_once_with(access_token="tok", secret="sec")
+    bot_cls.return_value.send_markdown.assert_called_once_with("test", "**markdown**")
 
 
 def test_dispatch_formatted_telegram():
-    notifier_config = MagicMock()
-    notifier_config.type = "telegram"
-    notifier_config.send_kwargs = {"disable_notification": True}
-    bot_mock = MagicMock()
-    notifier_config.build.return_value = bot_mock
-
-    _dispatch_formatted(
-        notifier_config,
-        title="test",
-        markdown="**md**",
+    notifier_config = TelegramNotifyConfig(
+        token="tok",
+        chat_id=12345,
+        timeout=10.0,
+        send_kwargs={"disable_notification": True},
     )
-    bot_mock.send_rich_message.assert_called_once_with(
+
+    with patch("restic_profile.notify.TelegramBot") as bot_cls:
+        _dispatch_formatted(
+            notifier_config,
+            title="test",
+            markdown="**md**",
+        )
+    bot_cls.assert_called_once_with(token="tok", chat_id=12345, timeout=10.0)
+    bot_cls.return_value.send_rich_message.assert_called_once_with(
         markdown="**md**",
         disable_notification=True,
     )
 
 
 def test_dispatch_formatted_wechat():
-    notifier_config = MagicMock()
-    notifier_config.type = "wechat"
-    bot_mock = MagicMock()
-    notifier_config.build.return_value = bot_mock
+    notifier_config = WechatWorkNotifyConfig(key="wx-key")
 
-    _dispatch_formatted(
-        notifier_config,
-        title="test",
-        markdown="**md**",
+    with patch("restic_profile.notify.WechatWorkBot") as bot_cls:
+        _dispatch_formatted(
+            notifier_config,
+            title="test",
+            markdown="**md**",
+        )
+    bot_cls.assert_called_once_with(key="wx-key")
+    bot_cls.return_value.send_markdown_v2.assert_called_once_with("**md**")
+
+
+def test_dispatch_formatted_unsupported_raises_type_error():
+    with pytest.raises(TypeError, match="Unsupported notifier config"):
+        _dispatch_formatted(
+            MagicMock(),  # type: ignore[arg-type]
+            title="test",
+            markdown="plain",
+        )
+
+
+def test_query_largest_files_returns_top_n_descending():
+    stdout = (
+        '{"type":"dir","name":"/data","size":0}\n'
+        '{"type":"file","name":"/data/small.txt","size":100}\n'
+        '{"type":"file","name":"/data/medium.bin","size":2000}\n'
+        '{"type":"file","name":"/data/big.bin","size":9000}\n'
     )
-    bot_mock.send_markdown_v2.assert_called_once_with("**md**")
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value = MagicMock(returncode=0, stdout=stdout, stderr="")
+        result = _query_largest_files(
+            "snap1",
+            env={},
+            restic_executable="restic",
+            global_args=[],
+            limit=2,
+        )
+
+    assert [f["name"] for f in result] == ["/data/big.bin", "/data/medium.bin"]
 
 
-def test_dispatch_formatted_unknown_falls_back_to_send():
-    notifier_config = MagicMock()
-    notifier_config.type = "unknown"
-    bot_mock = MagicMock()
-    notifier_config.build.return_value = bot_mock
+def test_query_largest_files_zero_limit_skips_subprocess():
+    with patch("subprocess.run") as mock_run:
+        result = _query_largest_files(
+            "snap1",
+            env={},
+            restic_executable="restic",
+            global_args=[],
+            limit=0,
+        )
+    assert result == []
+    mock_run.assert_not_called()
 
-    _dispatch_formatted(
-        notifier_config,
-        title="test",
-        markdown="plain",
-    )
-    bot_mock.send.assert_called_once_with("plain")
+
+def test_query_largest_files_handles_oserror():
+    with patch("subprocess.run", side_effect=OSError("restic missing")):
+        result = _query_largest_files(
+            "snap1",
+            env={},
+            restic_executable="restic",
+            global_args=[],
+            limit=3,
+        )
+    assert result == []
+
+
+def test_render_notify_template_uses_custom_template_dir(tmp_path: Path):
+    custom = tmp_path / "notify_failure.md.j2"
+    custom.write_text("CUSTOM {{ profile }}: {{ error }}", encoding="utf-8")
+    facts = _build_failure_facts("boom", "host1", "myapp")
+
+    rendered = _render_notify_template("notify_failure.md.j2", facts, template_dir=str(tmp_path))
+    assert rendered == "CUSTOM myapp: boom"
 
 
 def test_query_snapshot_diff_returns_parsed_data():
@@ -485,35 +566,125 @@ def test_try_notify_failure_no_notifier():
     try_notify_failure(profile, "error")
 
 
-def test_try_notify_failure_with_notifier():
-    notifier_config = MagicMock()
-    notifier_config.type = "dingtalk"
-    notifier_config.env = {}
-    bot_mock = MagicMock()
-    notifier_config.build.return_value = bot_mock
+def test_try_notify_success_end_to_end_respects_top_files_limit():
+    repo = Repository(name="r1", repository="rest:https://example.com/", password="secret")
+    profile = Profile(
+        name="myapp",
+        repository_ref="r1",
+        resolved_repository=repo,
+        resolved_notifier=DingTalkNotifyConfig(access_token="tok", top_files_limit=1),
+        backup=BackupConfig(sources=["/data"]),
+    )
 
-    profile = MagicMock()
-    profile.resolved_notifier = notifier_config
-    profile.name = "myapp"
-    profile.resolved_template_dir = ""
+    with (
+        patch("restic_profile.notify.socket.gethostname", return_value="test-host"),
+        patch("restic_profile.notify._query_snapshot", return_value=_make_minimal_snapshot()),
+        patch("restic_profile.notify._query_largest_files", return_value=_make_minimal_largest_files()[:1]),
+        patch("restic_profile.notify._query_snapshot_diff", return_value=_make_minimal_diff_data()),
+        patch("restic_profile.notify._query_repo_stats", return_value=_make_minimal_repo_stats()),
+        patch("restic_profile.notify.DingTalkBot") as bot_cls,
+    ):
+        try_notify_success(
+            profile,
+            snapshot_id="abc123de",
+            env={},
+            restic_executable="restic",
+            global_args=[],
+        )
+
+    bot_cls.return_value.send_markdown.assert_called_once()
+    title, body = bot_cls.return_value.send_markdown.call_args.args
+    assert "myapp" in title
+    assert "/data/new.log" in body
+    assert "/data/old.tmp" not in body
+
+
+def test_try_notify_success_swallows_template_errors(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A broken custom template must not fail a succeeded backup."""
+    (tmp_path / "notify_success.md.j2").write_text("{% invalid jinja", encoding="utf-8")
+    repo = Repository(name="r1", repository="rest:https://example.com/", password="secret")
+    profile = Profile(
+        name="myapp",
+        repository_ref="r1",
+        resolved_repository=repo,
+        resolved_notifier=DingTalkNotifyConfig(access_token="tok"),
+        resolved_template_dir=str(tmp_path),
+        backup=BackupConfig(sources=["/data"]),
+    )
+
+    with (
+        patch("restic_profile.notify.socket.gethostname", return_value="test-host"),
+        patch("restic_profile.notify._query_snapshot", return_value=_make_minimal_snapshot()),
+        patch("restic_profile.notify._query_largest_files", return_value=[]),
+        patch("restic_profile.notify._query_snapshot_diff", return_value=None),
+        patch("restic_profile.notify._query_repo_stats", return_value=None),
+    ):
+        try_notify_success(
+            profile,
+            snapshot_id="abc123de",
+            env={},
+            restic_executable="restic",
+            global_args=[],
+        )
+
+    assert "Failed to send success notification" in caplog.text
+
+
+def test_try_notify_failure_with_notifier():
+    repo = Repository(name="r1", repository="rest:https://example.com/", password="secret")
+    profile = Profile(
+        name="myapp",
+        repository_ref="r1",
+        resolved_repository=repo,
+        resolved_notifier=DingTalkNotifyConfig(access_token="tok"),
+        backup=BackupConfig(sources=["/data"]),
+    )
+
+    with (
+        patch("restic_profile.notify.socket.gethostname", return_value="test-host"),
+        patch("restic_profile.notify.DingTalkBot") as bot_cls,
+    ):
+        try_notify_failure(profile, "exit 1")
+    bot_cls.return_value.send_markdown.assert_called_once()
+
+
+def test_try_notify_failure_swallows_template_errors(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A broken custom failure template must not mask the original backup error."""
+    (tmp_path / "notify_failure.md.j2").write_text("{% invalid jinja", encoding="utf-8")
+    repo = Repository(name="r1", repository="rest:https://example.com/", password="secret")
+    profile = Profile(
+        name="myapp",
+        repository_ref="r1",
+        resolved_repository=repo,
+        resolved_notifier=DingTalkNotifyConfig(access_token="tok"),
+        resolved_template_dir=str(tmp_path),
+        backup=BackupConfig(sources=["/data"]),
+    )
 
     with patch("restic_profile.notify.socket.gethostname", return_value="test-host"):
         try_notify_failure(profile, "exit 1")
-    bot_mock.send_markdown.assert_called_once()
+
+    assert "Failed to send failure notification" in caplog.text
 
 
 def test_try_notify_failure_does_not_mask_error_when_dispatch_fails(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A notifier transport error is logged instead of replacing the backup error."""
-    notifier_config = MagicMock()
-    notifier_config.type = "dingtalk"
-    notifier_config.env = {}
-
-    profile = MagicMock()
-    profile.resolved_notifier = notifier_config
-    profile.name = "myapp"
-    profile.resolved_template_dir = ""
+    repo = Repository(name="r1", repository="rest:https://example.com/", password="secret")
+    profile = Profile(
+        name="myapp",
+        repository_ref="r1",
+        resolved_repository=repo,
+        resolved_notifier=DingTalkNotifyConfig(access_token="tok"),
+        backup=BackupConfig(sources=["/data"]),
+    )
 
     with (
         patch("restic_profile.notify.socket.gethostname", return_value="test-host"),

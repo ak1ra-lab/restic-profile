@@ -4,15 +4,11 @@ import tomllib
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from chaos_utils.notify.dingtalk import DingTalkBot
-from chaos_utils.notify.telegram import TelegramBot
-from chaos_utils.notify.wechat import WechatWorkBot
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
     TypeAdapter,
-    field_validator,
     model_validator,
 )
 
@@ -78,30 +74,21 @@ class DingTalkNotifyConfig(_BaseNotifyConfig):
     access_token: str = Field(min_length=1)
     secret: str = ""
 
-    def build(self) -> DingTalkBot:
-        return DingTalkBot(access_token=self.access_token, secret=self.secret)
-
 
 class TelegramNotifyConfig(_BaseNotifyConfig):
     type: Literal["telegram"] = "telegram"
     token: str = Field(min_length=1)
     chat_id: int | str
     timeout: float = Field(default=5.0, ge=0.1)
-    send_kwargs: dict[str, object] = Field(
+    send_kwargs: dict[str, Any] = Field(
         default_factory=dict,
         description="Extra keyword arguments forwarded to send_rich_message / send_message.",
     )
-
-    def build(self) -> TelegramBot:
-        return TelegramBot(token=self.token, chat_id=self.chat_id, timeout=self.timeout)
 
 
 class WechatWorkNotifyConfig(_BaseNotifyConfig):
     type: Literal["wechat"] = "wechat"
     key: str = Field(min_length=1)
-
-    def build(self) -> WechatWorkBot:
-        return WechatWorkBot(key=self.key)
 
 
 NotifierConfig = Annotated[
@@ -114,8 +101,8 @@ class Repository(_StrictModel):
     """A single restic repository definition and credentials."""
 
     name: str = ""
-    repository: str = ""
-    password: str = ""
+    repository: str = Field(min_length=1)
+    password: str = Field(min_length=1)
 
     # REST backend auth
     rest_username: str = ""
@@ -134,20 +121,6 @@ class Repository(_StrictModel):
 
     env: dict[str, str] = Field(default_factory=dict)
 
-    @field_validator("repository")
-    @classmethod
-    def validate_repository(cls, v: str) -> str:
-        if not v:
-            raise ValueError("repository cannot be empty")
-        return v
-
-    @field_validator("password")
-    @classmethod
-    def validate_password(cls, v: str) -> str:
-        if not v:
-            raise ValueError("password cannot be empty")
-        return v
-
 
 class BackupConfig(_StrictModel):
     """Configurations specific to backing up data sources."""
@@ -161,12 +134,12 @@ class BackupConfig(_StrictModel):
 class RetentionConfig(_StrictModel):
     """Configurations specific to snapshot retention (forget & prune)."""
 
-    keep_last: int = 0
-    keep_hourly: int = 0
-    keep_daily: int = 0
-    keep_weekly: int = 0
-    keep_monthly: int = 0
-    keep_yearly: int = 0
+    keep_last: int = Field(default=0, ge=0)
+    keep_hourly: int = Field(default=0, ge=0)
+    keep_daily: int = Field(default=0, ge=0)
+    keep_weekly: int = Field(default=0, ge=0)
+    keep_monthly: int = Field(default=0, ge=0)
+    keep_yearly: int = Field(default=0, ge=0)
     prune: bool = False
     forget_current_host: bool = True
 
@@ -262,6 +235,7 @@ class ResticProfileConfig(_StrictModel):
 
 
 _KNOWN_TOP_LEVEL_SECTIONS = frozenset({"global", "repositories", "notify", "profiles"})
+_TRANSIENT_PROFILE_FIELDS = frozenset({"resolved_repository", "resolved_notifier", "resolved_template_dir"})
 _TABLE_ADAPTER: TypeAdapter[dict[str, dict[str, Any]]] = TypeAdapter(dict[str, dict[str, Any]])
 _NOTIFY_ADAPTER: TypeAdapter[dict[str, NotifierConfig]] = TypeAdapter(dict[str, NotifierConfig])
 
@@ -298,19 +272,27 @@ def load_config(path: Path) -> ResticProfileConfig:
     repositories_data: dict[str, Repository] = {}
     for rname, rdata in repositories_raw.items():
         entry = dict(rdata)
-        entry.setdefault("name", rname)
+        if "name" in entry and entry["name"] != rname:
+            raise ValueError(f"Repository {rname!r}: 'name' field ({entry['name']!r}) must match section key")
+        entry["name"] = rname
         repositories_data[rname] = Repository.model_validate(entry)
 
     # Parse profiles
     profiles_data: dict[str, Profile] = {}
     for pname, pdata in profiles_raw.items():
         entry = dict(pdata)
-        entry.setdefault("name", pname)
+        forbidden_fields = _TRANSIENT_PROFILE_FIELDS.intersection(entry)
+        if forbidden_fields:
+            names = ", ".join(sorted(forbidden_fields))
+            raise ValueError(f"Profile {pname!r}: runtime-only field(s) cannot be set in TOML: {names}")
+        if "name" in entry and entry["name"] != pname:
+            raise ValueError(f"Profile {pname!r}: 'name' field ({entry['name']!r}) must match section key")
+        entry["name"] = pname
         if "restic_binary" not in entry:
             entry["restic_binary"] = global_config.restic_binary
         if "no_cache" not in entry:
             entry["no_cache"] = global_config.no_cache
-        if not entry.get("retry_lock", ""):
+        if entry.get("retry_lock", "") == "":
             entry["retry_lock"] = global_config.retry_lock
         if "unlock" not in entry:
             entry["unlock"] = global_config.unlock

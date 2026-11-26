@@ -4,11 +4,11 @@ import logging
 import os
 import pwd
 import re
+import shlex
 import shutil
 import socket
 import subprocess
 import sys
-from functools import lru_cache
 from pathlib import Path
 from typing import NoReturn
 
@@ -36,7 +36,7 @@ class _CommandError(Exception):
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = stderr
-        super().__init__(f"Command failed (exit {returncode}): {' '.join(cmd)}")
+        super().__init__(f"Command failed (exit {returncode}): {shlex.join(cmd)}")
 
 
 class WorkflowError(Exception):
@@ -90,34 +90,18 @@ def build_env(profile: Profile) -> dict[str, str]:
         elif repo.google_application_credentials:
             env["GOOGLE_APPLICATION_CREDENTIALS"] = repo.google_application_credentials
 
-    if repo.env:
-        for k, v in repo.env.items():
-            if k in env:
-                logger.debug(
-                    "Repository %r env %r=%r overrides existing value %r",
-                    repo.name,
-                    k,
-                    v,
-                    env[k],
-                )
-            env[k] = v
-
-    if profile.env:
-        for k, v in profile.env.items():
-            if k in env:
-                logger.debug(
-                    "Profile %r env %r=%r overrides existing value %r",
-                    profile.name,
-                    k,
-                    v,
-                    env[k],
-                )
-            env[k] = v
+    for label, owner_name, extra_env in (
+        ("Repository", repo.name, repo.env),
+        ("Profile", profile.name, profile.env),
+    ):
+        for key, value in extra_env.items():
+            if key in env:
+                logger.debug("%s %r env overrides existing key %r", label, owner_name, key)
+            env[key] = value
 
     return env
 
 
-@lru_cache(maxsize=32)
 def _resolve_restic_executable(configured: str) -> str:
     """Resolve a configured restic command to the executable path to run."""
     candidate = configured.strip() or "restic"
@@ -268,6 +252,35 @@ def _build_unlock_command(
     return [restic_executable, *global_args, "unlock"]
 
 
+def _build_backup_command(
+    profile: Profile,
+    *,
+    restic_executable: str,
+    global_args: list[str],
+    snapshot_host: str,
+    sources: list[str],
+) -> list[str]:
+    """Build the full ``restic backup`` command for *profile*."""
+    assert profile.backup is not None
+    backup_cmd = [
+        restic_executable,
+        *global_args,
+        "backup",
+        "--host",
+        snapshot_host,
+        "--tag",
+        profile.tag,
+    ]
+    if profile.backup.one_file_system:
+        backup_cmd.append("--one-file-system")
+    for pattern in profile.backup.exclude_patterns:
+        backup_cmd += ["--exclude", pattern]
+    if profile.backup.exclude_file:
+        backup_cmd += ["--exclude-file", profile.backup.exclude_file]
+    backup_cmd += sources
+    return backup_cmd
+
+
 def _is_local_repo(repository: str) -> bool:
     """Return True when *repository* looks like a local filesystem path."""
     return ":" not in repository
@@ -323,13 +336,16 @@ def _repo_initialized(profile: Profile, env: dict[str, str]) -> bool:
         repo_check_commands.append([restic_executable, *global_args, "cat", "config"])
 
     for command in repo_check_commands:
-        result = subprocess.run(
-            command,
-            env=env,
-            capture_output=True,
-            check=False,
-            text=True,
-        )
+        try:
+            result = subprocess.run(
+                command,
+                env=env,
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+        except OSError as exc:
+            raise _CommandError(command, 127, stderr=str(exc)) from exc
         if result.returncode == 0:
             return True
 
@@ -343,38 +359,37 @@ def _run(
     capture_output: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Log and execute *cmd*; raise :exc:`_CommandError` on non-zero exit code."""
-    logger.info("Running: %s", " ".join(cmd))
-    result = subprocess.run(
-        cmd,
-        env=env,
-        capture_output=capture_output,
-        check=False,
-        text=capture_output,
-    )
+    formatted_cmd = shlex.join(cmd)
+    logger.info("Running: %s", formatted_cmd)
+    try:
+        result = subprocess.run(
+            cmd,
+            env=env,
+            capture_output=capture_output,
+            check=False,
+            text=capture_output,
+        )
+    except OSError as exc:
+        logger.error("Failed to execute %s: %s", formatted_cmd, exc)
+        raise _CommandError(cmd, 127, stderr=str(exc)) from exc
     if result.returncode != 0:
-        logger.error("Command failed (exit %s): %s", result.returncode, " ".join(cmd))
+        logger.error("Command failed (exit %s): %s", result.returncode, formatted_cmd)
         if capture_output:
-            if result.stdout:
+            if isinstance(result.stdout, str) and result.stdout:
                 logger.error("%s", result.stdout.rstrip())
-            if result.stderr:
+            if isinstance(result.stderr, str) and result.stderr:
                 logger.error("%s", result.stderr.rstrip())
         raise _CommandError(
             cmd,
             result.returncode,
-            stdout=result.stdout or "",
-            stderr=result.stderr or "",
+            stdout=result.stdout if isinstance(result.stdout, str) else "",
+            stderr=result.stderr if isinstance(result.stderr, str) else "",
         )
     if capture_output:
-        stdout: str | None = result.stdout if isinstance(result.stdout, str) else None
-        stderr: str | None = result.stderr if isinstance(result.stderr, str) else None
-        if stdout:
-            stdout = stdout.rstrip()
-        if stderr:
-            stderr = stderr.rstrip()
-        if stdout:
-            logger.info("%s", stdout)
-        if stderr:
-            logger.info("%s", stderr)
+        if isinstance(result.stdout, str) and result.stdout.rstrip():
+            logger.info("%s", result.stdout.rstrip())
+        if isinstance(result.stderr, str) and result.stderr.rstrip():
+            logger.info("%s", result.stderr.rstrip())
     return result
 
 
@@ -402,7 +417,11 @@ def run_hooks(
             logger.info("DRY RUN: Would run %s hook: %s", stage, command)
             continue
         logger.info("Running %s hook: %s", stage, command)
-        result = subprocess.run([shell_path, "-c", command], env=env, check=False)
+        try:
+            result = subprocess.run([shell_path, "-c", command], env=env, check=False)
+        except OSError as exc:
+            logger.error("%s hook failed to execute via %s: %s", stage.capitalize(), shell_path, exc)
+            return False
         if result.returncode != 0:
             logger.error(
                 "%s hook command failed (exit %s): %s",
@@ -412,6 +431,49 @@ def run_hooks(
             )
             return False
     return True
+
+
+def _ensure_repository(
+    profile: Profile,
+    *,
+    repo_url: str,
+    env: dict[str, str],
+    restic_executable: str,
+    global_args: list[str],
+    dry_run: bool,
+) -> None:
+    """Create local repository directory if needed and initialise the repository."""
+    if _is_local_repo(repo_url):
+        repo_path = Path(repo_url)
+        if dry_run:
+            logger.info("DRY RUN: Would create directory %s", repo_path)
+        else:
+            logger.debug("Ensuring local repository directory exists: %s", repo_path)
+            repo_path.mkdir(parents=True, exist_ok=True)
+
+    if dry_run:
+        logger.info("DRY RUN: Would check / initialise repository %s", repo_url)
+        return
+
+    try:
+        if not _repo_initialized(profile, env):
+            logger.info(
+                "Repository not initialised, running: %s init",
+                restic_executable,
+            )
+            _run(
+                [restic_executable, *global_args, "init"],
+                env,
+                capture_output=True,
+            )
+    except _CommandError as exc:
+        if _is_existing_repository_error(exc):
+            logger.warning(
+                "restic init reported that %s already exists; continuing",
+                repo_url,
+            )
+        else:
+            raise
 
 
 def run_backup(profile: Profile, *, dry_run: bool = False, force_notify: bool = False) -> None:
@@ -444,7 +506,6 @@ def run_backup(profile: Profile, *, dry_run: bool = False, force_notify: bool = 
                     profile.resolved_notifier.type,
                 )
             else:
-                error_detail = ""
                 if isinstance(exc, _CommandError):
                     error_detail = f"exit {exc.returncode}"
                     if exc.stderr:
@@ -453,6 +514,8 @@ def run_backup(profile: Profile, *, dry_run: bool = False, force_notify: bool = 
                         error_detail += f"\n{exc.stdout}"
                 elif exc is not None:
                     error_detail = str(exc)
+                else:
+                    error_detail = msg
                 try_notify_failure(profile, error_detail.strip())
         raise WorkflowError(msg) from exc
 
@@ -473,37 +536,18 @@ def run_backup(profile: Profile, *, dry_run: bool = False, force_notify: bool = 
             f"Profile {profile.name!r} has no resolved repository",
             ValueError("No resolved repository"),
         )
-    repo_url = repo.repository
-    if _is_local_repo(repo_url):
-        repo_path = Path(repo_url)
-        if dry_run:
-            logger.info("DRY RUN: Would create directory %s", repo_path)
-        else:
-            logger.debug("Ensuring local repository directory exists: %s", repo_path)
-            repo_path.mkdir(parents=True, exist_ok=True)
 
-    if dry_run:
-        logger.info("DRY RUN: Would check / initialise repository %s", repo_url)
-    else:
-        try:
-            if not _repo_initialized(profile, env):
-                logger.info(
-                    "Repository not initialised, running: %s init",
-                    restic_executable,
-                )
-                _run(
-                    [restic_executable] + global_args + ["init"],
-                    env,
-                    capture_output=True,
-                )
-        except _CommandError as exc:
-            if _is_existing_repository_error(exc):
-                logger.warning(
-                    "restic init reported that %s already exists; continuing",
-                    repo_url,
-                )
-            else:
-                _fail(f"Profile {profile.name!r}: repository initialization failed", exc)
+    try:
+        _ensure_repository(
+            profile,
+            repo_url=repo.repository,
+            env=env,
+            restic_executable=restic_executable,
+            global_args=global_args,
+            dry_run=dry_run,
+        )
+    except (OSError, _CommandError) as exc:
+        _fail(f"Profile {profile.name!r}: repository initialization failed", exc)
 
     # before: run after location checks, before the backup starts
     if not run_hooks("before", hooks.before, env, hooks.shell, dry_run=dry_run):
@@ -512,42 +556,28 @@ def run_backup(profile: Profile, *, dry_run: bool = False, force_notify: bool = 
     if profile.unlock:
         try:
             run_unlock(profile, dry_run=dry_run)
-        except _CommandError:
+        except WorkflowError:
             logger.warning(
                 "restic unlock failed for profile %s; continuing with backup",
                 profile.name,
             )
 
     snapshot_host = _snapshot_host()
-    backup_cmd = [
-        restic_executable,
-        *global_args,
-        "backup",
-        "--host",
-        snapshot_host,
-        "--tag",
-        profile.tag,
-    ]
+    backup_cmd = _build_backup_command(
+        profile,
+        restic_executable=restic_executable,
+        global_args=global_args,
+        snapshot_host=snapshot_host,
+        sources=sources,
+    )
 
-    if profile.backup.one_file_system:
-        backup_cmd.append("--one-file-system")
-
-    for pattern in profile.backup.exclude_patterns:
-        backup_cmd += ["--exclude", pattern]
-
-    if profile.backup.exclude_file:
-        backup_cmd += ["--exclude-file", profile.backup.exclude_file]
-
-    backup_cmd += sources
-
-    backup_failed = False
     failed_stage = "backup"
     snapshot_id: str | None = None
     backup_error: _CommandError | None = None
     try:
         capture = not sys.stdout.isatty() if hasattr(sys.stdout, "isatty") else True
         if dry_run:
-            logger.info("DRY RUN: Would run: %s", " ".join(backup_cmd))
+            logger.info("DRY RUN: Would run: %s", shlex.join(backup_cmd))
         else:
             result = _run(backup_cmd, env, capture_output=capture)
             if capture:
@@ -557,6 +587,7 @@ def run_backup(profile: Profile, *, dry_run: bool = False, force_notify: bool = 
 
         if profile.retention:
             failed_stage = "retention"
+            # Inline backup retention is intentionally scoped to the current host.
             forget_cmd = _build_forget_command(
                 profile,
                 current_host_only=True,
@@ -567,7 +598,7 @@ def run_backup(profile: Profile, *, dry_run: bool = False, force_notify: bool = 
             )
             if forget_cmd:
                 if dry_run:
-                    logger.info("DRY RUN: Would run: %s", " ".join(forget_cmd))
+                    logger.info("DRY RUN: Would run: %s", shlex.join(forget_cmd))
                 else:
                     _run(forget_cmd, env, capture_output=capture)
             else:
@@ -578,17 +609,16 @@ def run_backup(profile: Profile, *, dry_run: bool = False, force_notify: bool = 
                 )
                 if prune_cmd:
                     if dry_run:
-                        logger.info("DRY RUN: Would run: %s", " ".join(prune_cmd))
+                        logger.info("DRY RUN: Would run: %s", shlex.join(prune_cmd))
                     else:
                         _run(prune_cmd, env, capture_output=capture)
     except _CommandError as exc:
-        backup_failed = True
         backup_error = exc
+    finally:
+        # after: always runs after the backup attempt (success, error, or interrupt)
+        run_hooks("after", hooks.after, env, hooks.shell, dry_run=dry_run)
 
-    # after: always runs after the backup attempt (success or failure)
-    run_hooks("after", hooks.after, env, hooks.shell, dry_run=dry_run)
-
-    if backup_failed:
+    if backup_error is not None:
         _fail(f"Profile {profile.name!r}: {failed_stage} command failed", backup_error)
 
     run_hooks("success", hooks.success, env, hooks.shell, dry_run=dry_run)
@@ -644,7 +674,7 @@ def run_retention(
     if profile.unlock:
         try:
             run_unlock(profile, dry_run=dry_run)
-        except _CommandError:
+        except WorkflowError:
             logger.warning(
                 "restic unlock failed for profile %s; continuing with retention",
                 profile.name,
@@ -652,7 +682,7 @@ def run_retention(
 
     capture = not sys.stdout.isatty() if hasattr(sys.stdout, "isatty") else True
     if dry_run:
-        logger.info("DRY RUN: Would run: %s", " ".join(command))
+        logger.info("DRY RUN: Would run: %s", shlex.join(command))
     else:
         try:
             _run(command, env, capture_output=capture)
@@ -675,9 +705,12 @@ def run_unlock(profile: Profile, *, dry_run: bool = False) -> None:
 
     capture = not sys.stdout.isatty() if hasattr(sys.stdout, "isatty") else True
     if dry_run:
-        logger.info("DRY RUN: Would run: %s", " ".join(unlock_cmd))
+        logger.info("DRY RUN: Would run: %s", shlex.join(unlock_cmd))
     else:
-        _run(unlock_cmd, env, capture_output=capture)
+        try:
+            _run(unlock_cmd, env, capture_output=capture)
+        except _CommandError as exc:
+            raise WorkflowError(f"Profile {profile.name!r}: unlock command failed") from exc
 
 
 def run_profile(profile: Profile, *, dry_run: bool = False, force_notify: bool = False) -> None:

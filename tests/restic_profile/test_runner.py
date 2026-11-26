@@ -26,14 +26,6 @@ from restic_profile.runner import (
     run_unlock,
 )
 
-# Helpers
-
-
-def _success_run(args: list[str], **kwargs: object) -> MagicMock:
-    """subprocess.run side-effect that always returns exit code 0."""
-    return MagicMock(returncode=0, stdout="", stderr="")
-
-
 # build_env - basic credentials
 
 
@@ -193,7 +185,7 @@ def test_build_env_empty_repo_env_noop(backup_profile: Profile) -> None:
 
 
 def test_build_env_repo_env_overrides_existing_value(backup_profile: Profile, caplog: pytest.LogCaptureFixture) -> None:
-    """build_env() allows repo.env to override existing env values with a debug log."""
+    """build_env() allows repo.env to override existing env values without logging secret values."""
     backup_profile.resolved_repository.env = {
         "RESTIC_REPOSITORY": "rest:https://override.example.com/",
     }
@@ -202,7 +194,8 @@ def test_build_env_repo_env_overrides_existing_value(backup_profile: Profile, ca
 
     assert env["RESTIC_REPOSITORY"] == "rest:https://override.example.com/"
     assert "Repository" in caplog.text
-    assert "overrides existing value" in caplog.text
+    assert "overrides existing key 'RESTIC_REPOSITORY'" in caplog.text
+    assert "override.example.com" not in caplog.text
 
 
 def test_build_env_injects_profile_env_vars(backup_profile: Profile) -> None:
@@ -219,7 +212,7 @@ def test_build_env_injects_profile_env_vars(backup_profile: Profile) -> None:
 
 
 def test_build_env_profile_env_overrides_repo_env(backup_profile: Profile, caplog: pytest.LogCaptureFixture) -> None:
-    """build_env() allows profile.env to override repo.env values with a debug log."""
+    """build_env() allows profile.env to override repo.env values without logging secret values."""
     backup_profile.resolved_repository.env = {
         "PGPASSWORD": "repo-password",
         "RESTIC_COMPRESSION": "max",
@@ -233,7 +226,9 @@ def test_build_env_profile_env_overrides_repo_env(backup_profile: Profile, caplo
     assert env["PGPASSWORD"] == "profile-password"
     assert env["RESTIC_COMPRESSION"] == "max"
     assert "Profile" in caplog.text
-    assert "overrides existing value" in caplog.text
+    assert "overrides existing key 'PGPASSWORD'" in caplog.text
+    assert "repo-password" not in caplog.text
+    assert "profile-password" not in caplog.text
 
 
 # build_global_args
@@ -603,11 +598,11 @@ def test_run_backup_skips_missing_sources(
     assert "skipping missing backup source" in caplog.text.lower()
 
 
-def test_run_backup_raises_value_error_when_all_sources_missing(
+def test_run_backup_raises_workflow_error_when_all_sources_missing(
     backup_profile: Profile,
     tmp_path: Path,
 ) -> None:
-    """run_backup() raises ValueError when every configured source path is missing."""
+    """run_backup() raises WorkflowError when every configured source path is missing."""
     backup_profile.backup.sources = [str(tmp_path / "missing")]
 
     with pytest.raises(WorkflowError, match="no existing sources"):
@@ -1433,3 +1428,114 @@ def test_run_profile_passes_force_notify_to_run_backup(
     call_kwargs = mock_backup.call_args.kwargs
     assert call_kwargs["dry_run"] is True
     assert call_kwargs["force_notify"] is True
+
+
+def test_run_unlock_raises_workflow_error_on_failure(
+    backup_profile: Profile,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """run_unlock() translates non-zero restic exit codes into WorkflowError."""
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda args, **kw: subprocess.CompletedProcess(args, 1, stdout="", stderr="lock error"),
+    )
+
+    with pytest.raises(WorkflowError, match="unlock command failed"):
+        run_unlock(backup_profile)
+
+
+def test_run_backup_hook_failure_notifies_with_non_empty_error(
+    hooks_backup_profile: Profile,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Failure notifications for hook failures include the failure message."""
+    from restic_profile.config import DingTalkNotifyConfig
+
+    hooks_backup_profile.resolved_notifier = DingTalkNotifyConfig(access_token="tok")
+
+    def fake_run(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        if args[:2] == ["/bin/sh", "-c"] and args[2] == "echo prevalidate":
+            return subprocess.CompletedProcess(args, 1, stdout="", stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with (
+        patch.object(runner_module, "try_notify_failure") as mock_fail,
+        pytest.raises(WorkflowError, match="prevalidate hook failed"),
+    ):
+        run_backup(hooks_backup_profile)
+
+    mock_fail.assert_called_once()
+    error_detail = mock_fail.call_args.args[1]
+    assert "prevalidate hook failed" in error_detail
+
+
+def test_run_backup_runs_after_hooks_when_backup_raises_oserror(
+    hooks_backup_profile: Profile,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """after hooks still run when executing restic fails with OSError."""
+    hook_calls: list[str] = []
+
+    def fake_run(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        if args[:2] == ["/bin/sh", "-c"]:
+            hook_calls.append(args[2])
+            return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+        if "backup" in args:
+            raise OSError("restic not found")
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(WorkflowError, match="backup command failed"):
+        run_backup(hooks_backup_profile)
+
+    assert "echo after" in hook_calls
+    assert "echo failure" in hook_calls
+
+
+def test_run_backup_creates_local_repo_and_extracts_snapshot_id(
+    backup_profile: Profile,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """run_backup() creates local repo dirs and forwards parsed snapshot_id to notify."""
+    from restic_profile.config import DingTalkNotifyConfig
+
+    local_repo = tmp_path / "local-repo"
+    backup_profile.resolved_repository.repository = str(local_repo)
+    backup_profile.resolved_notifier = DingTalkNotifyConfig(access_token="tok")
+    backup_profile.retention = None
+
+    def fake_run(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        if "backup" in args:
+            return subprocess.CompletedProcess(args, 0, stdout="snapshot a1b2c3d4 saved\n", stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: False)
+    with patch.object(runner_module, "try_notify_success") as mock_success:
+        run_backup(backup_profile)
+
+    assert local_repo.is_dir()
+    mock_success.assert_called_once()
+    assert mock_success.call_args.kwargs["snapshot_id"] == "a1b2c3d4"
+
+
+def test_run_retention_omits_host_when_forget_current_host_is_false(
+    prune_profile: Profile,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """run_retention() omits --host when forget_current_host is disabled."""
+    calls: list[list[str]] = []
+
+    def fake_run(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        calls.append(list(args))
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    prune_profile.retention.forget_current_host = False
+    run_retention(prune_profile)
+
+    assert len(calls) == 1
+    assert "--host" not in calls[0]

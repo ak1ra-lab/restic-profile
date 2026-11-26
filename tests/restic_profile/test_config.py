@@ -461,7 +461,7 @@ def test_profile_schedule_fields_are_parsed_from_profile_root(tmp_path: Path) ->
 
 
 def test_profile_keep_values_default_when_absent(tmp_path: Path) -> None:
-    """keep_* fields use the RetentionConfig dataclass defaults when not in TOML."""
+    """keep_* fields use the RetentionConfig model defaults when not in TOML."""
     toml_file = tmp_path / "config.toml"
     toml_file.write_text(
         "[repositories.r1]\n"
@@ -612,7 +612,7 @@ def test_empty_profiles_config_is_valid() -> None:
 
 def test_profile_aws_fields_default_to_empty() -> None:
     """S3 credential fields default to empty strings."""
-    repo = Repository(name="r1")
+    repo = Repository(name="r1", repository="rest:https://example.com/", password="secret")
     assert repo.aws_default_region == ""
     assert repo.aws_access_key_id == ""
     assert repo.aws_secret_access_key == ""
@@ -797,7 +797,7 @@ sources = ["/data"]
     assert isinstance(profile.resolved_notifier, TelegramNotifyConfig)
 
 
-def test_load_config_notify_ref_defaults_to_zero(tmp_path: Path) -> None:
+def test_load_config_notify_ref_defaults_to_empty(tmp_path: Path) -> None:
     """notify_ref is empty by default, resolved_notifier stays None."""
     toml = """\
 [repositories.r1]
@@ -1085,4 +1085,69 @@ def test_global_section_must_be_a_table(tmp_path: Path) -> None:
     toml_file.write_text('global = "not-a-table"\n', encoding="utf-8")
 
     with pytest.raises(ValidationError):
+        load_config(toml_file)
+
+
+def test_repository_missing_required_fields_raises_validation_error(tmp_path: Path) -> None:
+    """Omitting repository or password from [repositories.*] raises ValidationError."""
+    missing_password = tmp_path / "missing-password.toml"
+    missing_password.write_text(
+        '[repositories.r1]\nrepository = "rest:https://example.com/"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValidationError, match="password"):
+        load_config(missing_password)
+
+    missing_repo = tmp_path / "missing-repo.toml"
+    missing_repo.write_text(
+        '[repositories.r1]\npassword = "secret"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValidationError, match="repository"):
+        load_config(missing_repo)
+
+
+def test_retention_negative_keep_value_raises_validation_error() -> None:
+    """Negative keep_* values are rejected by RetentionConfig validation."""
+    with pytest.raises(ValidationError, match="keep_daily"):
+        RetentionConfig(keep_daily=-1)
+
+
+def test_profile_invalid_falsy_retry_lock_raises_validation_error(tmp_path: Path) -> None:
+    """Non-string falsy retry_lock values fail validation instead of inheriting global."""
+    toml_file = tmp_path / "bad-retry-lock.toml"
+    toml_file.write_text(
+        '[global]\nretry_lock = "10m"\n\n'
+        '[repositories.r1]\nrepository = "rest:https://example.com/"\npassword = "secret"\n\n'
+        '[profiles.myapp]\nrepository_ref = "r1"\nretry_lock = false\n'
+        "[profiles.myapp.retention]\nkeep_daily = 7\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValidationError, match="retry_lock"):
+        load_config(toml_file)
+
+
+def test_profile_transient_fields_in_toml_are_rejected(tmp_path: Path) -> None:
+    """Runtime-only resolved_* fields cannot be injected through TOML input."""
+    toml_file = tmp_path / "transient-field.toml"
+    toml_file.write_text(
+        '[repositories.r1]\nrepository = "rest:https://example.com/"\npassword = "secret"\n\n'
+        '[profiles.myapp]\nrepository_ref = "r1"\nresolved_template_dir = "/tmp"\n'
+        "[profiles.myapp.retention]\nkeep_daily = 7\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="runtime-only"):
+        load_config(toml_file)
+
+
+def test_profile_mismatched_name_field_is_rejected(tmp_path: Path) -> None:
+    """An explicit profile name differing from its TOML section key is rejected."""
+    toml_file = tmp_path / "mismatched-name.toml"
+    toml_file.write_text(
+        '[repositories.r1]\nrepository = "rest:https://example.com/"\npassword = "secret"\n\n'
+        '[profiles.myapp]\nname = "other"\nrepository_ref = "r1"\n'
+        "[profiles.myapp.retention]\nkeep_daily = 7\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="must match section key"):
         load_config(toml_file)

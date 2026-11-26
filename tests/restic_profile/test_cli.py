@@ -323,15 +323,13 @@ keep_daily = 7
 """
 
 
-def test_dry_run_notify_routes_to_run_profile_with_force_notify(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_dry_run_notify_routes_to_run_profile_with_force_notify(tmp_path: Path) -> None:
     """--dry-run notify calls run_profile with dry_run=True and force_notify=True."""
     config_file = _write_config(tmp_path, _VALID_TOML_WITH_NOTIFY)
-    with patch("restic_profile.runner.run_backup") as mock_backup:
+    with patch("restic_profile.cli.run_profile") as mock_run_profile:
         main(["--dry-run", "notify", "myapp", "-c", str(config_file)])
-    mock_backup.assert_called_once()
-    call_kwargs = mock_backup.call_args.kwargs
+    mock_run_profile.assert_called_once()
+    call_kwargs = mock_run_profile.call_args.kwargs
     assert call_kwargs["dry_run"] is True
     assert call_kwargs["force_notify"] is True
 
@@ -377,3 +375,72 @@ def test_unlock_requires_profile_name(tmp_path: Path, capsys: pytest.CaptureFixt
 
     assert exc_info.value.code == 2
     assert "--unlock requires a profile name" in capsys.readouterr().err
+
+
+def test_unlock_workflow_error_exits_1(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """--unlock exits 1 and logs cleanly when run_unlock raises WorkflowError."""
+    from restic_profile.runner import WorkflowError
+
+    config_file = _write_config(tmp_path, _VALID_TOML)
+    with (
+        patch("restic_profile.cli.run_unlock", side_effect=WorkflowError("unlock failed")),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        main(["--unlock", "myapp", "-c", str(config_file)])
+
+    assert exc_info.value.code == 1
+    assert "unlock failed" in caplog.text
+
+
+def test_check_invalid_toml_syntax_exits_1(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """--check exits 1 cleanly when the config file contains invalid TOML syntax."""
+    bad = _write_config(tmp_path, "[broken\n")
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--check", "-c", str(bad)])
+
+    assert exc_info.value.code == 1
+    assert caplog.text
+
+
+def test_list_empty_profiles_prints_message(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """--list prints a helpful message when no profiles are configured."""
+    empty = _write_config(tmp_path, "[global]\n")
+
+    main(["--list", "-c", str(empty)])
+
+    assert "No profiles configured." in capsys.readouterr().out
+
+
+def test_resolve_config_path_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """_resolve_config_path obeys RESTIC_PROFILE_CONFIG, XDG_CONFIG_HOME, and default fallback."""
+    from restic_profile.cli import DEFAULT_CONFIG, _resolve_config_path
+
+    # 1. Explicit RESTIC_PROFILE_CONFIG wins
+    monkeypatch.setenv("RESTIC_PROFILE_CONFIG", str(tmp_path / "custom.toml"))
+    assert _resolve_config_path() == tmp_path / "custom.toml"
+
+    # 2. XDG_CONFIG_HOME file used when present
+    monkeypatch.delenv("RESTIC_PROFILE_CONFIG", raising=False)
+    xdg_dir = tmp_path / "xdg"
+    xdg_file = xdg_dir / "restic-profile" / "restic-profile.toml"
+    xdg_file.parent.mkdir(parents=True)
+    xdg_file.write_text("[global]\n", encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_dir))
+    assert _resolve_config_path() == xdg_file
+
+    # 3. Empty or relative XDG_CONFIG_HOME falls back to ~/.config, then DEFAULT_CONFIG
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", "")
+    assert _resolve_config_path() == DEFAULT_CONFIG
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", "relative/path")
+    assert _resolve_config_path() == DEFAULT_CONFIG
+
+    # 4. Directory at user config path is not treated as a config file
+    dir_collision = fake_home / ".config" / "restic-profile" / "restic-profile.toml"
+    dir_collision.mkdir(parents=True)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    assert _resolve_config_path() == DEFAULT_CONFIG

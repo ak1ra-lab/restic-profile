@@ -2,18 +2,20 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
+import tomllib
 from pathlib import Path
 
 import argcomplete
 from chaos_utils.logging import setup_logger
 from pydantic import ValidationError
 
-from .config import load_config
+from .config import Profile, ResticProfileConfig, load_config
 from .runner import WorkflowError, run_profile, run_unlock
 
-logger = setup_logger(__name__)
+logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG = Path("/etc/restic-profile/restic-profile.toml")
 
@@ -23,49 +25,48 @@ def _resolve_config_path() -> Path:
 
     1. ``RESTIC_PROFILE_CONFIG`` env var (explicit override, no existence check).
     2. ``$XDG_CONFIG_HOME/restic-profile/restic-profile.toml`` (falls back
-       to ``~/.config`` when ``XDG_CONFIG_HOME`` is unset; only used when
-       the file exists).
+       to ``~/.config`` when ``XDG_CONFIG_HOME`` is unset, empty, or relative;
+       only used when the file exists).
     3. ``/etc/restic-profile/restic-profile.toml`` (always the final fallback).
     """
     env_config = os.environ.get("RESTIC_PROFILE_CONFIG")
     if env_config:
         return Path(env_config)
 
-    xdg_config_home = os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config"))
-    user_config = Path(xdg_config_home) / "restic-profile" / "restic-profile.toml"
-    if user_config.exists():
+    xdg_config_home = os.environ.get("XDG_CONFIG_HOME")
+    if xdg_config_home and Path(xdg_config_home).is_absolute():
+        xdg_base = Path(xdg_config_home)
+    else:
+        xdg_base = Path.home() / ".config"
+
+    user_config = xdg_base / "restic-profile" / "restic-profile.toml"
+    if user_config.is_file():
         return user_config
 
     return DEFAULT_CONFIG
 
 
-def _load_config_or_exit(config_path: Path):
+def _load_config_or_exit(config_path: Path) -> ResticProfileConfig:
     """Return the parsed config or exit with a logged error."""
     try:
         return load_config(config_path)
-    except FileNotFoundError as exc:
-        logger.error("%s", exc)
-        sys.exit(1)
-    except (ValidationError, ValueError) as exc:
+    except (OSError, tomllib.TOMLDecodeError, ValidationError, ValueError) as exc:
         logger.error("%s", exc)
         sys.exit(1)
 
 
-def _resolve_profile_or_exit(args: argparse.Namespace):
-    """Return the named profile from *args* or exit with a logged error."""
-    cfg = _load_config_or_exit(args.config)
+def _resolve_profile_or_exit(config_path: Path, profile_name: str) -> Profile:
+    """Return the named profile from *config_path* or exit with a logged error."""
+    cfg = _load_config_or_exit(config_path)
 
-    if not args.profile_name:
-        raise ValueError("profile_name is required")
-
-    if args.profile_name not in cfg.profiles:
-        logger.error("Profile %r not found in config %s", args.profile_name, args.config)
+    if profile_name not in cfg.profiles:
+        logger.error("Profile %r not found in config %s", profile_name, config_path)
         sys.exit(1)
 
-    return cfg.profiles[args.profile_name]
+    return cfg.profiles[profile_name]
 
 
-def _profile_type(profile) -> str:
+def _profile_type(profile: Profile) -> str:
     """Return a user-facing type label for *profile*."""
     sub_types = []
     if profile.backup:
@@ -76,14 +77,15 @@ def _profile_type(profile) -> str:
 
 
 def _cmd_run(
-    args: argparse.Namespace,
+    config_path: Path,
+    profile_name: str,
     *,
     is_dry_run: bool = False,
     force_notify: bool = False,
 ) -> None:
     """Run the configured workflow for a named profile."""
-    profile = _resolve_profile_or_exit(args)
-    logger.info("Running configured workflow for profile: %s", args.profile_name)
+    profile = _resolve_profile_or_exit(config_path, profile_name)
+    logger.info("Running configured workflow for profile: %s", profile_name)
 
     try:
         run_profile(profile, dry_run=is_dry_run, force_notify=force_notify)
@@ -92,10 +94,10 @@ def _cmd_run(
         sys.exit(1)
 
 
-def _cmd_unlock(args: argparse.Namespace, *, is_dry_run: bool = False) -> None:
+def _cmd_unlock(config_path: Path, profile_name: str, *, is_dry_run: bool = False) -> None:
     """Run restic unlock on the named profile's repository."""
-    profile = _resolve_profile_or_exit(args)
-    logger.info("Unlocking repository for profile: %s", args.profile_name)
+    profile = _resolve_profile_or_exit(config_path, profile_name)
+    logger.info("Unlocking repository for profile: %s", profile_name)
 
     try:
         run_unlock(profile, dry_run=is_dry_run)
@@ -104,16 +106,16 @@ def _cmd_unlock(args: argparse.Namespace, *, is_dry_run: bool = False) -> None:
         sys.exit(1)
 
 
-def _cmd_check(args: argparse.Namespace) -> None:
+def _cmd_check(config_path: Path) -> None:
     """Validate the TOML config file and print any errors."""
-    _load_config_or_exit(args.config)
+    _load_config_or_exit(config_path)
 
     print("Config is valid.")
 
 
-def _cmd_list(args: argparse.Namespace) -> None:
+def _cmd_list(config_path: Path) -> None:
     """List all profiles with key settings."""
-    cfg = _load_config_or_exit(args.config)
+    cfg = _load_config_or_exit(config_path)
 
     if not cfg.profiles:
         print("No profiles configured.")
@@ -183,34 +185,34 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     """CLI entry point for restic-profile."""
+    setup_logger("restic_profile")
     parser = _build_parser()
     argcomplete.autocomplete(parser)
     args = parser.parse_args(argv)
 
-    if args.config is None:
-        args.config = _resolve_config_path()
+    config_path: Path = args.config if args.config is not None else _resolve_config_path()
 
     if args.profile_name and (args.list or args.check):
         parser.error("profile name cannot be combined with --list or --check")
 
     if args.list:
-        _cmd_list(args)
+        _cmd_list(config_path)
         return
 
     if args.check:
-        _cmd_check(args)
+        _cmd_check(config_path)
         return
 
     if args.unlock:
         if not args.profile_name:
             parser.error("--unlock requires a profile name")
-        _cmd_unlock(args, is_dry_run=args.dry_run is not None)
+        _cmd_unlock(config_path, args.profile_name, is_dry_run=args.dry_run is not None)
         return
 
     if not args.profile_name:
-        parser.error("provide a profile name or one of --list/--check/--unlock/--dry-run")
+        parser.error("provide a profile name or one of --list/--check")
 
     if args.dry_run == "notify":
-        _cmd_run(args, is_dry_run=True, force_notify=True)
+        _cmd_run(config_path, args.profile_name, is_dry_run=True, force_notify=True)
     else:
-        _cmd_run(args, is_dry_run=args.dry_run == "all")
+        _cmd_run(config_path, args.profile_name, is_dry_run=args.dry_run == "all")
