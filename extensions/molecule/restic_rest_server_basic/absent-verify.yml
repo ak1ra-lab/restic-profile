@@ -2,8 +2,8 @@
 # restic_rest_server_basic scenario - assert the explicit teardown removed
 # the service, configuration, storage root, and service account.
 
-- name: verify the restic_rest_server teardown
-  hosts: debian-13
+- name: Verify the restic_rest_server teardown
+  hosts: test_resources_debian
   gather_facts: false
   become: true
   vars:
@@ -12,52 +12,52 @@
       - /etc/restic-rest-server
       - /srv/restic-molecule
   tasks:
-    - name: collect the removed paths
+    - name: Collect the removed paths
       ansible.builtin.stat:
-        path: "{{ item }}"
-      register: _removed_stat
+        path: "{{ _removed_path }}"
       loop: "{{ _removed_paths }}"
+      loop_control:
+        loop_var: _removed_path
+      register: _removed_stat
 
-    - name: assert every managed path is gone
+    - name: Assert every managed path is gone
       ansible.builtin.assert:
         that:
-          - not item.stat.exists
-        fail_msg: "{{ item.item }} still exists after teardown"
+          - not _removed_result.stat.exists
+        fail_msg: "{{ _removed_result._removed_path }} still exists after teardown"
         quiet: true
       loop: "{{ _removed_stat.results }}"
       loop_control:
-        label: "{{ item.item }}"
+        loop_var: _removed_result
+        label: "{{ _removed_result._removed_path }}"
 
-    - name: check whether the service user still exists
-      ansible.builtin.command:
-        argv: [getent, passwd, restic-rest-server]
-      register: _user_lookup
-      changed_when: false
-      failed_when: false
+    - name: Check whether the service user still exists
+      ansible.builtin.getent:
+        database: passwd
+        key: restic-rest-server
+        fail_key: false
 
-    - name: check whether the service group still exists
-      ansible.builtin.command:
-        argv: [getent, group, restic-rest-server]
-      register: _group_lookup
-      changed_when: false
-      failed_when: false
+    - name: Check whether the service group still exists
+      ansible.builtin.getent:
+        database: group
+        key: restic-rest-server
+        fail_key: false
 
-    - name: assert the service account is gone
+    - name: Assert the service account is gone
       ansible.builtin.assert:
         that:
-          - _user_lookup.rc != 0
-          - _group_lookup.rc != 0
+          - "'restic-rest-server' not in (ansible_facts['getent_passwd'] | default({}))"
+          - "'restic-rest-server' not in (ansible_facts['getent_group'] | default({}))"
+        fail_msg: "service account 'restic-rest-server' still exists after teardown"
         quiet: true
 
-    - name: check whether the rest-server package is still installed
-      ansible.builtin.command:
-        argv: [dpkg-query, -W, "-f=${Status}", restic-rest-server]
-      register: _package_lookup
-      changed_when: false
-      failed_when: false
+    - name: Gather package facts to confirm package removal
+      ansible.builtin.package_facts:
+        manager: auto
 
-    - name: assert the rest-server package is gone
+    - name: Assert the rest-server package is gone
       ansible.builtin.assert:
         that:
-          - _package_lookup.stdout is not ansible.builtin.search('install ok installed')
+          - "'restic-rest-server' not in ansible_facts['packages']"
+        fail_msg: "package 'restic-rest-server' is still installed after teardown"
         quiet: true

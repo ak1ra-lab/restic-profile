@@ -1,5 +1,5 @@
 ---
 # restic_rest_server_basic scenario - shared container preparation only.
 
-- name: run the shared container preparation
-  import_playbook: ../shared/prepare.yml
+- name: Run the shared container preparation
+  ansible.builtin.import_playbook: ../shared/prepare.yml

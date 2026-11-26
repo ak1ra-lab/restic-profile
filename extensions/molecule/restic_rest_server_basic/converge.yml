@@ -2,8 +2,8 @@
 # restic_rest_server_basic scenario - install rest-server from the Debian
 # package and expose it on a non-default port with a bcrypt htpasswd user.
 
-- name: converge restic_rest_server
-  hosts: debian-13
+- name: Converge restic_rest_server
+  hosts: test_resources_debian
   gather_facts: true
   become: true
   vars:
@@ -16,6 +16,6 @@
       - name: molecule
         password: 'molecule-"pw"'
   tasks:
-    - name: apply restic_rest_server
+    - name: Apply restic_rest_server role
       ansible.builtin.include_role:
         name: ak1ra_lab.restic_profile.restic_rest_server

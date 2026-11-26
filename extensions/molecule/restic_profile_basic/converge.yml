@@ -3,7 +3,7 @@
 # system-scope profiles. The special characters in the repository password
 # exercise TOML string escaping.
 
-- name: converge restic_profile
+- name: Converge restic_profile
   hosts: all
   gather_facts: true
   become: true
@@ -57,6 +57,6 @@
           prune: true
           keep_daily: 7
   tasks:
-    - name: apply restic_profile
+    - name: Apply restic_profile role
       ansible.builtin.include_role:
         name: ak1ra_lab.restic_profile.restic_profile

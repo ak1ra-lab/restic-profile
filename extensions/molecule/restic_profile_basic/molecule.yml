@@ -8,17 +8,7 @@
 # but scheduled for the future with Persistent=false, so the stub is never
 # invoked during the test.
 #
-# The local wheel build/install is intentionally non-idempotent
-# (`forcereinstall`), so the idempotence action is omitted. The
-# restic_rest_server_basic scenario covers a fully idempotent role path.
-scenario:
-  test_sequence:
-    - dependency
-    - destroy
-    - create
-    - prepare
-    - converge
-    - verify
-    - cleanup
-    - verify absent-verify.yml
-    - destroy
+# Inherits scenario.test_sequence (including idempotence) from
+# extensions/molecule/config.yml; the local wheel reinstall task is tagged
+# molecule-idempotence-notest so every other role task is verified idempotent.
+{}

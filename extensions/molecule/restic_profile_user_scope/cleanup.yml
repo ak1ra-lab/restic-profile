@@ -1,45 +1,49 @@
 ---
-# restic_profile_user_scope scenario - tear down the user-scope deployment,
-# linger state, and the test user. Tolerates a fresh container (cleanup runs
-# before prepare).
+# restic_profile_user_scope scenario - tear down the user-scope and
+# system-scope deployments, linger state, and the test user.
 
-- name: remove the user-scope restic_profile deployment
-  hosts: debian-13
+- name: Remove the user-scope restic_profile deployment
+  hosts: test_resources_debian
   gather_facts: true
   become: true
   tasks:
-    - name: apply restic_profile with state absent
+    - name: Apply restic_profile with state absent
       ansible.builtin.include_role:
         name: ak1ra_lab.restic_profile.restic_profile
       vars:
         restic_profile_state: absent
 
-    - name: disable lingering for the test user
+    - name: Remove shared notify templates directory
+      ansible.builtin.file:
+        path: /etc/restic-profile/templates
+        state: absent
+
+    - name: Disable lingering for the test user
       ansible.builtin.command:
         cmd: loginctl disable-linger molecule
-      failed_when: false
       changed_when: false
+      failed_when: false
 
-    - name: resolve the test user uid
+    - name: Resolve the test user uid
       ansible.builtin.getent:
         database: passwd
         key: molecule
         fail_key: false
 
-    - name: remember the test user uid when it exists
+    - name: Remember the test user uid when it exists
       ansible.builtin.set_fact:
         _molecule_user_uid: >-
-          {{ (ansible_facts.getent_passwd | default({}))
+          {{ (ansible_facts['getent_passwd'] | default({}))
              .get('molecule', ['', ''])[1] | default('') }}
 
-    - name: stop the per-user systemd manager before removing the user
+    - name: Stop the per-user systemd manager before removing the user
       when: _molecule_user_uid | length > 0
       ansible.builtin.systemd_service:
         name: "user@{{ _molecule_user_uid }}.service"
         state: stopped
       failed_when: false
 
-    - name: remove the test user and home directory
+    - name: Remove the test user and home directory
       when: _molecule_user_uid | length > 0
       ansible.builtin.user:
         name: molecule

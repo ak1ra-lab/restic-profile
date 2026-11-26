@@ -2,7 +2,7 @@
 # restic_profile_basic scenario - assert the state=absent teardown removed
 # every role-managed artifact.
 
-- name: verify the restic_profile teardown
+- name: Verify the restic_profile teardown
   hosts: all
   gather_facts: false
   become: true
@@ -21,18 +21,21 @@
       - /var/lib/restic-profile/venv
       - /var/lib/restic-profile/deployed_targets.json
   tasks:
-    - name: collect the removed paths
+    - name: Collect the removed paths
       ansible.builtin.stat:
-        path: "{{ item }}"
-      register: _removed_stat
+        path: "{{ _removed_path }}"
       loop: "{{ _removed_paths }}"
+      loop_control:
+        loop_var: _removed_path
+      register: _removed_stat
 
-    - name: assert every managed path is gone
+    - name: Assert every managed path is gone
       ansible.builtin.assert:
         that:
-          - not item.stat.exists
-        fail_msg: "{{ item.item }} still exists after state=absent"
+          - not _removed_result.stat.exists
+        fail_msg: "{{ _removed_result._removed_path }} still exists after state=absent"
         quiet: true
       loop: "{{ _removed_stat.results }}"
       loop_control:
-        label: "{{ item.item }}"
+        loop_var: _removed_result
+        label: "{{ _removed_result._removed_path }}"

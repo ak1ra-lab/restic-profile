@@ -1,34 +1,35 @@
 ---
 # restic_profile_user_scope scenario - assert the user-scoped config, env,
-# units, CLI paths, linger state, and active timer.
+# units, secret isolation, shared notify template dir ownership, CLI paths,
+# linger state, and active timer.
 
-- name: verify the converged user-scope state
-  hosts: debian-13
-  gather_facts: true
+- name: Verify the converged user-scope state
+  hosts: test_resources_debian
+  gather_facts: false
   become: true
   vars:
     _config_dir: /home/molecule/.config/restic-profile
     _config_file: "{{ _config_dir }}/restic-profile.toml"
     _env_file: "{{ _config_dir }}/restic-profile-r1.env"
     _unit_dir: /home/molecule/.config/systemd/user
+    _template_dir: /etc/restic-profile/templates
     _bin: /var/lib/restic-profile/venv/bin/restic-profile
     _cli_link: /usr/local/bin/restic-profile
     _scope_helper: /usr/local/bin/restic-profile-scope
     _expected_password: "molecule-user-pw"
   tasks:
-    - name: resolve the test user uid
+    - name: Resolve the test user uid
       ansible.builtin.getent:
         database: passwd
         key: molecule
 
-    - name: remember the test user uid
+    - name: Remember the test user uid
       ansible.builtin.set_fact:
-        _molecule_user_uid: "{{ ansible_facts.getent_passwd['molecule'][1] }}"
+        _molecule_user_uid: "{{ ansible_facts['getent_passwd']['molecule'][1] }}"
 
-    - name: collect the user-scoped config, env, units, and CLI paths
+    - name: Collect the user-scoped config, env, units, shared templates, and CLI paths
       ansible.builtin.stat:
-        path: "{{ item }}"
-      register: _user_stat
+        path: "{{ _check_path }}"
       loop:
         - "{{ _config_file }}"
         - "{{ _env_file }}"
@@ -38,8 +39,13 @@
         - "{{ _bin }}"
         - "{{ _cli_link }}"
         - "{{ _scope_helper }}"
+        - "{{ _template_dir }}"
+        - "{{ _template_dir }}/notify_failure.md.j2"
+      loop_control:
+        loop_var: _check_path
+      register: _user_stat
 
-    - name: assert the user-scoped files have the expected modes and ownership
+    - name: Assert the user-scoped files and shared templates have expected modes and ownership
       ansible.builtin.assert:
         that:
           - _user_stat.results[0].stat.exists
@@ -65,10 +71,16 @@
           - _user_stat.results[6].stat.lnk_source == _bin
           - _user_stat.results[7].stat.exists
           - _user_stat.results[7].stat.executable
+          - _user_stat.results[8].stat.isdir
+          - _user_stat.results[8].stat.pw_name == 'root'
+          - _user_stat.results[8].stat.gr_name == 'root'
+          - _user_stat.results[9].stat.isreg
+          - _user_stat.results[9].stat.pw_name == 'root'
+          - _user_stat.results[9].stat.gr_name == 'root'
         fail_msg: "unexpected user-scope file state: {{ _user_stat.results }}"
         quiet: true
 
-    - name: source the user env file and read the password
+    - name: Source the user env file and read the password
       become: true
       become_user: molecule
       ansible.builtin.shell: |
@@ -80,7 +92,7 @@
       register: _user_sourced_password
       changed_when: false
 
-    - name: assert the user env file preserves the password
+    - name: Assert the user env file preserves the password
       ansible.builtin.assert:
         that:
           - _user_sourced_password.stdout == _expected_password
@@ -88,12 +100,12 @@
           unexpected RESTIC_PASSWORD: {{ _user_sourced_password.stdout | ansible.builtin.to_json }}
         quiet: true
 
-    - name: read the user-scoped TOML config
+    - name: Read the user-scoped TOML config
       ansible.builtin.slurp:
         src: "{{ _config_file }}"
       register: _user_config_content
 
-    - name: assert the user config contains the profile and repository
+    - name: Assert the user config contains only its own profile and does not leak system secrets
       vars:
         _toml: "{{ _user_config_content.content | ansible.builtin.b64decode }}"
       ansible.builtin.assert:
@@ -101,9 +113,15 @@
           - "'[profiles.\"test_user\"]' in _toml"
           - "'[repositories.\"r1\"]' in _toml"
           - "'repository = \"/tmp/restic-profile-user-repo\"' in _toml"
+          - "'[profiles.\"test_sys\"]' not in _toml"
+          - "'[repositories.\"r_sys\"]' not in _toml"
+          - "'system-only-secret' not in _toml"
+          - "'[notify.\"sys_notify\"]' not in _toml"
+          - "'sys-only-token' not in _toml"
+        fail_msg: "unexpected user-scope TOML content:\n{{ _toml }}"
         quiet: true
 
-    - name: validate the user-scoped config with the CLI
+    - name: Validate the user-scoped config with the CLI
       become: true
       become_user: molecule
       ansible.builtin.command:
@@ -116,7 +134,7 @@
         XDG_RUNTIME_DIR: "/run/user/{{ _molecule_user_uid }}"
       changed_when: false
 
-    - name: query the user timer state
+    - name: Query the user timer state
       become: true
       become_user: molecule
       ak1ra_lab.restic_profile.systemd_timer_state:
@@ -126,7 +144,7 @@
         runtime_uid: "{{ _molecule_user_uid }}"
       register: _user_timer_state
 
-    - name: assert the user timer is active and enabled
+    - name: Assert the user timer is active and enabled
       ansible.builtin.assert:
         that:
           - _user_timer_state.state['restic-profile-test_user.timer'].active_state == 'active'

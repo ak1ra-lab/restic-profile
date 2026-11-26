@@ -13,10 +13,6 @@
 # privileged: systemd needs the capabilities, and the systemd user manager
 # used by the user-scope scenario needs a writable /sys.
 
-_molecule_container_runtime: >-
-  {{ lookup('ansible.builtin.env', 'MOLECULE_CONTAINER_RUNTIME')
-     | default('podman', true) }}
-
 ansible_connection: >-
   {{ 'community.docker.docker'
      if _molecule_container_runtime == 'docker'

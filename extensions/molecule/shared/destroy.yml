@@ -1,32 +1,31 @@
 ---
 # Destroy this scenario's containers.
 
-- name: destroy the scenario test containers
+- name: Destroy the scenario test containers
   hosts: localhost
   gather_facts: false
   become: false
   vars:
-    _molecule_container_runtime: >-
-      {{ lookup('ansible.builtin.env', 'MOLECULE_CONTAINER_RUNTIME')
-         | default('podman', true) }}
     _molecule_container_group: >-
       {{ lookup('ansible.builtin.env', 'MOLECULE_CONTAINER_GROUP')
          | default('test_resources', true) }}
   tasks:
-    - name: remove containers with podman
+    - name: Remove containers with podman
       when: _molecule_container_runtime == 'podman'
       containers.podman.podman_container:
-        name: "{{ hostvars[item]['ansible_host'] }}"
+        name: "{{ hostvars[_container_host]['ansible_host'] }}"
         state: absent
       loop: "{{ groups[_molecule_container_group] }}"
       loop_control:
-        label: "{{ item }}"
+        loop_var: _container_host
+        label: "{{ _container_host }}"
 
-    - name: remove containers with docker
+    - name: Remove containers with docker
       when: _molecule_container_runtime == 'docker'
       community.docker.docker_container:
-        name: "{{ hostvars[item]['ansible_host'] }}"
+        name: "{{ hostvars[_container_host]['ansible_host'] }}"
         state: absent
       loop: "{{ groups[_molecule_container_group] }}"
       loop_control:
-        label: "{{ item }}"
+        loop_var: _container_host
+        label: "{{ _container_host }}"

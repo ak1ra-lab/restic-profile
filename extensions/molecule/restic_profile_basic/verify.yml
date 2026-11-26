@@ -2,9 +2,9 @@
 # restic_profile_basic scenario - assert the config, credentials, units and
 # timer state an operator observes.
 
-- name: verify the converged restic_profile state
+- name: Verify the converged restic_profile state
   hosts: all
-  gather_facts: true
+  gather_facts: false
   become: true
   vars:
     _config_file: /etc/restic-profile/restic-profile.toml
@@ -15,12 +15,12 @@
     _scope_helper: /usr/local/bin/restic-profile-scope
     _expected_password: 'molecule-"pw"\test'
   tasks:
-    - name: collect the TOML config
+    - name: Collect the TOML config
       ansible.builtin.stat:
         path: "{{ _config_file }}"
       register: _config_stat
 
-    - name: assert the TOML config exists with restrictive permissions
+    - name: Assert the TOML config exists with restrictive permissions
       ansible.builtin.assert:
         that:
           - _config_stat.stat.exists
@@ -31,12 +31,12 @@
         fail_msg: "unexpected {{ _config_file }} state: {{ _config_stat.stat }}"
         quiet: true
 
-    - name: read the TOML config
+    - name: Read the TOML config
       ansible.builtin.slurp:
         src: "{{ _config_file }}"
       register: _config_content
 
-    - name: assert the TOML config contains the expected sections and values
+    - name: Assert the TOML config contains the expected sections and values
       vars:
         _toml: "{{ _config_content.content | ansible.builtin.b64decode }}"
       ansible.builtin.assert:
@@ -54,12 +54,12 @@
         fail_msg: "unexpected TOML content:\n{{ _toml }}"
         quiet: true
 
-    - name: collect the repository env file
+    - name: Collect the repository env file
       ansible.builtin.stat:
         path: "{{ _env_file }}"
       register: _env_stat
 
-    - name: assert the env file exists with restrictive permissions
+    - name: Assert the env file exists with restrictive permissions
       ansible.builtin.assert:
         that:
           - _env_stat.stat.exists
@@ -67,9 +67,10 @@
           - _env_stat.stat.mode == '0640'
           - _env_stat.stat.pw_name == 'root'
           - _env_stat.stat.gr_name == 'root'
+        fail_msg: "unexpected {{ _env_file }} state: {{ _env_stat.stat }}"
         quiet: true
 
-    - name: source the env file and read the password
+    - name: Source the env file and read the password
       ansible.builtin.shell: |
         set -eu
         # shellcheck disable=SC1090
@@ -80,7 +81,7 @@
       register: _sourced_password
       changed_when: false
 
-    - name: assert the env file preserves shell-special characters
+    - name: Assert the env file preserves shell-special characters
       ansible.builtin.assert:
         that:
           - _sourced_password.stdout == _expected_password
@@ -88,48 +89,52 @@
           unexpected RESTIC_PASSWORD: {{ _sourced_password.stdout | ansible.builtin.to_json }}
         quiet: true
 
-    - name: collect the exclude file
+    - name: Collect the exclude file
       ansible.builtin.slurp:
         src: "{{ _exclude_file }}"
       register: _exclude_content
 
-    - name: assert the rendered exclude file contains both patterns
+    - name: Assert the rendered exclude file contains both patterns
       ansible.builtin.assert:
         that:
           - "'*.log' in (_exclude_content.content | ansible.builtin.b64decode)"
           - "'node_modules/' in (_exclude_content.content | ansible.builtin.b64decode)"
+        fail_msg: "unexpected exclude content: {{ _exclude_content.content | ansible.builtin.b64decode }}"
         quiet: true
 
-    - name: collect the deployed unit files
+    - name: Collect the deployed unit files
       ansible.builtin.stat:
-        path: "{{ item }}"
-      register: _unit_stat
+        path: "{{ _unit_path }}"
       loop:
         - /etc/systemd/system/restic-profile-test_backup.service
         - /etc/systemd/system/restic-profile-test_backup.timer
         - /etc/systemd/system/restic-profile-test_prune.service
         - /etc/systemd/system/restic-profile-test_prune.timer
+      loop_control:
+        loop_var: _unit_path
+      register: _unit_stat
 
-    - name: assert every unit file exists with mode 0644
+    - name: Assert every unit file exists with mode 0644
       ansible.builtin.assert:
         that:
-          - item.stat.exists
-          - item.stat.isreg
-          - item.stat.mode == '0644'
-          - item.stat.pw_name == 'root'
-          - item.stat.gr_name == 'root'
-        fail_msg: "unexpected unit state: {{ item }}"
+          - _unit_result.stat.exists
+          - _unit_result.stat.isreg
+          - _unit_result.stat.mode == '0644'
+          - _unit_result.stat.pw_name == 'root'
+          - _unit_result.stat.gr_name == 'root'
+        fail_msg: "unexpected unit state: {{ _unit_result }}"
         quiet: true
       loop: "{{ _unit_stat.results }}"
       loop_control:
-        label: "{{ item.item }}"
+        loop_var: _unit_result
+        label: "{{ _unit_result._unit_path }}"
 
-    - name: read the backup timer unit
+    - name: Read the backup timer unit
       ansible.builtin.slurp:
         src: /etc/systemd/system/restic-profile-test_backup.timer
       register: _timer_content
 
-    - name: assert the timer schedule and catch-up policy
+    - name: Assert the timer schedule and catch-up policy
       vars:
         _timer: "{{ _timer_content.content | ansible.builtin.b64decode }}"
       ansible.builtin.assert:
@@ -137,14 +142,15 @@
           - "'OnCalendar=daily' in _timer"
           - "'Persistent=false' in _timer"
           - "'RandomizedDelaySec=5min' in _timer"
+        fail_msg: "unexpected timer unit content:\n{{ _timer }}"
         quiet: true
 
-    - name: read the backup service unit
+    - name: Read the backup service unit
       ansible.builtin.slurp:
         src: /etc/systemd/system/restic-profile-test_backup.service
       register: _service_content
 
-    - name: assert the service uses the venv entry point and CPU quota
+    - name: Assert the service uses the venv entry point and CPU quota
       vars:
         _service: "{{ _service_content.content | ansible.builtin.b64decode }}"
       ansible.builtin.assert:
@@ -152,18 +158,21 @@
           - "'CPUQuota=100%' in _service"
           - "'ExecStart=/var/lib/restic-profile/venv/bin/restic-profile test_backup' in _service"
           - "'--config /etc/restic-profile/restic-profile.toml' in _service"
+        fail_msg: "unexpected service unit content:\n{{ _service }}"
         quiet: true
 
-    - name: collect the CLI paths
+    - name: Collect the CLI paths
       ansible.builtin.stat:
-        path: "{{ item }}"
-      register: _cli_stat
+        path: "{{ _cli_path }}"
       loop:
         - "{{ _bin }}"
         - "{{ _cli_link }}"
         - "{{ _scope_helper }}"
+      loop_control:
+        loop_var: _cli_path
+      register: _cli_stat
 
-    - name: assert the CLI entry point, symlink, and scope helper are usable
+    - name: Assert the CLI entry point, symlink, and scope helper are usable
       ansible.builtin.assert:
         that:
           - _cli_stat.results[0].stat.exists
@@ -171,9 +180,10 @@
           - _cli_stat.results[1].stat.islnk
           - _cli_stat.results[1].stat.lnk_source == _bin
           - _cli_stat.results[2].stat.executable
+        fail_msg: "unexpected CLI path states: {{ _cli_stat.results }}"
         quiet: true
 
-    - name: validate the deployed config with the CLI
+    - name: Validate the deployed config with the CLI
       ansible.builtin.command:
         argv:
           - "{{ _bin }}"
@@ -182,7 +192,7 @@
           - "{{ _config_file }}"
       changed_when: false
 
-    - name: list the deployed profiles with the CLI
+    - name: List the deployed profiles with the CLI
       ansible.builtin.command:
         argv:
           - "{{ _bin }}"
@@ -192,21 +202,22 @@
       register: _profile_list
       changed_when: false
 
-    - name: assert both profiles are visible
+    - name: Assert both profiles are visible
       ansible.builtin.assert:
         that:
           - "'test_backup' in _profile_list.stdout"
           - "'test_prune' in _profile_list.stdout"
+        fail_msg: "unexpected CLI profile list:\n{{ _profile_list.stdout }}"
         quiet: true
 
-    - name: query the deployed timer state
+    - name: Query the deployed timer state
       ak1ra_lab.restic_profile.systemd_timer_state:
         units:
           - restic-profile-test_backup.timer
           - restic-profile-test_prune.timer
       register: _timer_state
 
-    - name: assert both timers are active and enabled
+    - name: Assert both timers are active and enabled
       ansible.builtin.assert:
         that:
           - _timer_state.state['restic-profile-test_backup.timer'].active_state == 'active'
@@ -216,16 +227,15 @@
         fail_msg: "unexpected timer state: {{ _timer_state.state }}"
         quiet: true
 
-    - name: verify the package-installed restic where that path is used
+    - name: Gather package facts where package install path is used
       when: restic_profile_restic_install_source == 'package'
-      ansible.builtin.command:
-        argv: [dpkg-query, -W, "-f=${Status}", restic]
-      register: _restic_package
-      changed_when: false
+      ansible.builtin.package_facts:
+        manager: auto
 
-    - name: assert the packaged restic is installed
+    - name: Assert the packaged restic is installed
       when: restic_profile_restic_install_source == 'package'
       ansible.builtin.assert:
         that:
-          - _restic_package.stdout is ansible.builtin.search('ok installed')
+          - "'restic' in ansible_facts['packages']"
+        fail_msg: "expected distro package 'restic' to be installed"
         quiet: true

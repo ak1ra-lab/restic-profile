@@ -1,21 +1,8 @@
 ---
 # restic_rest_server_basic scenario - deploy the REST server from the
 # Debian package, verify the systemd unit, htpasswd auth, and storage root,
-# then tear it down. The role's absent contract does not exist, so cleanup
-# removes the test deployment explicitly.
+# then tear it down. Inherits scenario.test_sequence from
+# extensions/molecule/config.yml.
 ansible:
   env:
     MOLECULE_CONTAINER_GROUP: test_resources_debian
-
-scenario:
-  test_sequence:
-    - dependency
-    - destroy
-    - create
-    - prepare
-    - converge
-    - idempotence
-    - verify
-    - cleanup
-    - verify absent-verify.yml
-    - destroy

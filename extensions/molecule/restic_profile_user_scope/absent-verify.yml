@@ -1,45 +1,53 @@
 ---
-# restic_profile_user_scope scenario - assert the user-scope deployment and
-# test user are gone.
+# restic_profile_user_scope scenario - assert the user-scope deployment,
+# system-scope deployment, and test user are gone.
 
-- name: verify the user-scope teardown
-  hosts: debian-13
+- name: Verify the user-scope teardown
+  hosts: test_resources_debian
   gather_facts: false
   become: true
   vars:
     _removed_paths:
       - /home/molecule
+      - /etc/restic-profile/restic-profile.toml
+      - /etc/restic-profile/restic-profile-r_sys.env
+      - /etc/restic-profile/templates
+      - /etc/systemd/system/restic-profile-test_sys.service
+      - /etc/systemd/system/restic-profile-test_sys.timer
       - /var/lib/systemd/linger/molecule
       - /var/lib/restic-profile/venv
       - /var/lib/restic-profile/deployed_targets.json
       - /usr/local/bin/restic-profile
       - /usr/local/bin/restic-profile-scope
   tasks:
-    - name: collect the removed paths
+    - name: Collect the removed paths
       ansible.builtin.stat:
-        path: "{{ item }}"
-      register: _removed_stat
+        path: "{{ _removed_path }}"
       loop: "{{ _removed_paths }}"
+      loop_control:
+        loop_var: _removed_path
+      register: _removed_stat
 
-    - name: assert every managed path is gone
+    - name: Assert every managed path is gone
       ansible.builtin.assert:
         that:
-          - not item.stat.exists
-        fail_msg: "{{ item.item }} still exists after teardown"
+          - not _removed_result.stat.exists
+        fail_msg: "{{ _removed_result._removed_path }} still exists after teardown"
         quiet: true
       loop: "{{ _removed_stat.results }}"
       loop_control:
-        label: "{{ item.item }}"
+        loop_var: _removed_result
+        label: "{{ _removed_result._removed_path }}"
 
-    - name: check whether the test user still exists
-      ansible.builtin.command:
-        argv: [getent, passwd, molecule]
-      register: _user_lookup
-      changed_when: false
-      failed_when: false
+    - name: Check whether the test user still exists
+      ansible.builtin.getent:
+        database: passwd
+        key: molecule
+        fail_key: false
 
-    - name: assert the test user is gone
+    - name: Assert the test user is gone
       ansible.builtin.assert:
         that:
-          - _user_lookup.rc != 0
+          - "'molecule' not in (ansible_facts['getent_passwd'] | default({}))"
+        fail_msg: "test user 'molecule' still exists after teardown"
         quiet: true

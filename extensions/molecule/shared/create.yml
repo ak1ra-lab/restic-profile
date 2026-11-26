@@ -2,54 +2,53 @@
 # Create this scenario's containers.
 #
 # The inventory (extensions/molecule/inventory/) defines the supported images.
-# group_vars/test_resources.yml derives a container name from the scenario
-# name and the checkout, so every scenario (and every parallel checkout on one
-# host) gets an isolated set of containers.
+# hosts.yml derives a container name from the scenario name and the checkout,
+# so every scenario (and every parallel checkout on one host) gets an isolated
+# set of containers.
 
-- name: create the scenario test containers
+- name: Create the scenario test containers
   hosts: localhost
   gather_facts: false
   become: false
   vars:
-    _molecule_container_runtime: >-
-      {{ lookup('ansible.builtin.env', 'MOLECULE_CONTAINER_RUNTIME')
-         | default('podman', true) }}
     _molecule_container_group: >-
       {{ lookup('ansible.builtin.env', 'MOLECULE_CONTAINER_GROUP')
          | default('test_resources', true) }}
   tasks:
-    - name: create containers with podman
+    - name: Create containers with podman
       when: _molecule_container_runtime == 'podman'
       containers.podman.podman_container:
-        name: "{{ hostvars[item]['ansible_host'] }}"
-        hostname: "{{ item }}"
-        image: "{{ hostvars[item]['container_image'] }}"
-        command: "{{ hostvars[item]['container_command'] | default('/sbin/init') }}"
-        systemd: "{{ hostvars[item]['container_systemd'] | default('always') }}"
-        privileged: "{{ hostvars[item]['container_privileged'] | default(true) }}"
-        volumes: "{{ hostvars[item]['container_volumes'] | default([]) }}"
+        name: "{{ hostvars[_container_host]['ansible_host'] }}"
+        hostname: "{{ _container_host }}"
+        image: "{{ hostvars[_container_host]['container_image'] }}"
+        command: "{{ hostvars[_container_host]['container_command'] | default('/sbin/init') }}"
+        systemd: "{{ hostvars[_container_host]['container_systemd'] | default('always') }}"
+        privileged: "{{ hostvars[_container_host]['container_privileged'] | default(true) }}"
+        volumes: "{{ hostvars[_container_host]['container_volumes'] | default([]) }}"
         state: started
       loop: "{{ groups[_molecule_container_group] }}"
       loop_control:
-        label: "{{ item }}"
+        loop_var: _container_host
+        label: "{{ _container_host }}"
       register: _molecule_containers_podman
 
-    - name: create containers with docker
+    - name: Create containers with docker
       when: _molecule_container_runtime == 'docker'
       community.docker.docker_container:
-        name: "{{ hostvars[item]['ansible_host'] }}"
-        hostname: "{{ item }}"
-        image: "{{ hostvars[item]['container_image'] }}"
-        command: "{{ hostvars[item]['container_command'] | default('/sbin/init') }}"
-        privileged: "{{ hostvars[item]['container_privileged'] | default(true) }}"
-        volumes: "{{ hostvars[item]['container_volumes'] | default([]) }}"
+        name: "{{ hostvars[_container_host]['ansible_host'] }}"
+        hostname: "{{ _container_host }}"
+        image: "{{ hostvars[_container_host]['container_image'] }}"
+        command: "{{ hostvars[_container_host]['container_command'] | default('/sbin/init') }}"
+        privileged: "{{ hostvars[_container_host]['container_privileged'] | default(true) }}"
+        volumes: "{{ hostvars[_container_host]['container_volumes'] | default([]) }}"
         state: started
       loop: "{{ groups[_molecule_container_group] }}"
       loop_control:
-        label: "{{ item }}"
+        loop_var: _container_host
+        label: "{{ _container_host }}"
       register: _molecule_containers_docker
 
-    - name: collect the created container facts from the active runtime
+    - name: Collect the created container facts from the active runtime
       ansible.builtin.set_fact:
         _molecule_created_containers: >-
           {{ ((_molecule_containers_podman.results | default([]))
@@ -57,29 +56,32 @@
              | selectattr('container', 'defined')
              | map(attribute='container') | list }}
 
-    - name: fail when a container did not start
+    - name: Fail when a container did not start
       ansible.builtin.assert:
         that:
-          - item.State.Running
-          - item.State.ExitCode == 0
-        fail_msg: "container {{ item.Name }} failed to start"
+          - _created_container.State.Running
+          - _created_container.State.ExitCode == 0
+        fail_msg: "container {{ _created_container.Name }} failed to start"
       loop: "{{ _molecule_created_containers }}"
       loop_control:
-        label: "{{ item.Name }}"
+        loop_var: _created_container
+        label: "{{ _created_container.Name }}"
 
     # There is no Ansible module for waiting on the systemd manager to
     # finish booting; the official Molecule systemd guide recommends this
     # command. "degraded" is a healthy state inside these containers (some
     # units cannot start without a full host), so it is accepted.
-    - name: wait for systemd to finish booting
-      ansible.builtin.command: systemctl is-system-running --wait # noqa: command-instead-of-module
+    - name: Wait for systemd to finish booting
+      ansible.builtin.command: # noqa: command-instead-of-module
+        cmd: systemctl is-system-running --wait
+      delegate_to: "{{ _container_host }}"
+      loop: "{{ groups[_molecule_container_group] }}"
+      loop_control:
+        loop_var: _container_host
+        label: "{{ _container_host }}"
       register: _systemd_state
-      changed_when: false
-      failed_when: _systemd_state.stdout not in ['running', 'degraded']
       until: _systemd_state.stdout in ['running', 'degraded']
       retries: 30
       delay: 2
-      delegate_to: "{{ item }}"
-      loop: "{{ groups[_molecule_container_group] }}"
-      loop_control:
-        label: "{{ item }}"
+      changed_when: false
+      failed_when: _systemd_state.stdout not in ['running', 'degraded']
