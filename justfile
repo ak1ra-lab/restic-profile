@@ -13,10 +13,15 @@ typecheck_paths := "src/ plugins/"
 sync *ARGS:
     uv sync {{ARGS}} --group dev
 
-# Lint and format Python source, tests, and collection plugins
-lint:
+# Format and auto-fix Python source, tests, and collection plugins
+fmt:
     uv run ruff check --fix {{lint_paths}}
     uv run ruff format {{lint_paths}}
+
+# Lint and check formatting of Python source, tests, and collection plugins
+lint:
+    uv run ruff check {{lint_paths}}
+    uv run ruff format --check {{lint_paths}}
 
 # Run static type checks with Astral ty
 typecheck:
@@ -29,9 +34,6 @@ test *ARGS:
 # Run tests with coverage report
 coverage:
     uv run pytest --cov=restic_profile --cov-report=term-missing tests/
-
-# Alias for the sibling collection recipe naming
-unit-test: test
 
 # Build the Python distribution into dist/python
 build-python:
@@ -57,7 +59,7 @@ docs-build:
     NO_MKDOCS_2_WARNING=1 uv run mkdocs build --strict
 
 # Install the collection and the shared test-only collections for lint/Molecule
-ansible-collection-install:
+collections-install:
     mkdir -p .ansible/collections
     uv run ansible-galaxy collection install --force --collections-path .ansible/collections .
     uv run ansible-galaxy collection install -r tests/requirements.yml --collections-path .ansible/collections
@@ -68,12 +70,12 @@ ansible-requirements-install:
     uv run ansible-galaxy collection install -r requirements.yaml -p .ansible/collections
 
 # Overlay a local sibling general checkout after the released dependencies
-collections-install-local: ansible-collection-install
+collections-install-local: collections-install
     uv run ansible-galaxy collection install --force --collections-path .ansible/collections \
         "${GENERAL_COLLECTION:-../ansible-collection-general}"
 
 # Lint all Ansible content with ansible-lint (production profile)
-ansible-lint: ansible-collection-install
+ansible-lint: collections-install
     ANSIBLE_HOME="$PWD/.ansible" uv run ansible-lint
 
 # Run every Molecule scenario. Scenarios are flat and each one owns its
@@ -92,9 +94,6 @@ molecule-syntax:
 # List the Molecule scenarios
 molecule-list:
     ANSIBLE_HOME="$PWD/.ansible" uv run molecule list
-
-# Backwards-compatible alias for the old collection build recipe
-ansible-collection-build: build-collection
 
 # Remove build artifacts
 clean:

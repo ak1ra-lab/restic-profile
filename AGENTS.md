@@ -14,8 +14,9 @@ more flexible - the two are equivalent, not mutually exclusive.
 - Env/deps: **uv** (`just sync` = `uv sync --group dev`). Never `pip`/`poetry`/`pipenv`.
   The `dev` group includes the Ansible toolchain (`ansible-core`, `ansible-lint`,
   `molecule`) and `galaxy-importer`.
-- Lint+format: **ruff** (`just lint` = `uv run ruff check --fix` then
-  `uv run ruff format`, over `src/ tests/ plugins/`). Never `black`/`isort`/`flake8`.
+- Lint+format: **ruff** (`just fmt` applies `uv run ruff check --fix` then
+  `uv run ruff format`; `just lint` is the read-only check, over
+  `src/ tests/ plugins/`). Never `black`/`isort`/`flake8`.
 - Typecheck: **ty** (astral-sh/ty), `src/ plugins/` only
   (`just typecheck` = `uv run ty check src/ plugins/`). Never `mypy`.
 - Tests: **pytest**. `just test *ARGS` = `uv run pytest -v {{ARGS}} tests/` - ARGS
@@ -44,7 +45,7 @@ reference roles by FQCN (`ak1ra_lab.restic_profile.*`).
   `galaxy.yml`: `ak1ra_lab.general` and `community.general`.
 - `tests/requirements.yml` holds the same runtime dependencies plus the
   test-only `containers.podman` and `community.docker` collections.
-- `just ansible-collection-install` installs the collection itself and
+- `just collections-install` installs the collection itself and
   `tests/requirements.yml` into `.ansible/collections`; use
   `just collections-install-local` to overlay a local
   `../ansible-collection-general` checkout.

@@ -2,6 +2,7 @@
 
 **English** | [简体中文](https://github.com/ak1ra-lab/restic-profile/blob/master/README.zh-CN.md)
 
+[![CI](https://img.shields.io/github/actions/workflow/status/ak1ra-lab/restic-profile/.github%2Fworkflows%2Fci.yml?branch=master)](https://github.com/ak1ra-lab/restic-profile/actions/workflows/ci.yml)
 [![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/ak1ra-lab/restic-profile/.github%2Fworkflows%2Fpublish-to-pypi.yml)](https://github.com/ak1ra-lab/restic-profile/actions/workflows/publish-to-pypi.yml)
 [![PyPI - Version](https://img.shields.io/pypi/v/restic-profile-cli)](https://pypi.org/project/restic-profile-cli/)
 [![Ansible Galaxy](https://img.shields.io/badge/galaxy-ak1ra__lab.restic__profile-1f6feb)](https://galaxy.ansible.com/ui/repo/published/ak1ra_lab/restic_profile/)
@@ -86,6 +87,7 @@ Full documentation: <https://ak1ra-lab.github.io/restic-profile/>
 
 ```shell
 uv sync --group dev
+just fmt
 just lint
 just typecheck
 just test
