@@ -96,13 +96,12 @@ Per release:
 1. Update both version fields and promote the `Unreleased` changelog section.
 2. Run the full local gate: `just all`, `just molecule-test`, `just build`, and
    `just galaxy-import`.
-3. Tag `vX.Y.Z` and push the tag. The `Publish to PyPI` workflow runs the
-   reusable CI suite and publishes the CLI to PyPI.
-4. After PyPI succeeds, publish a GitHub release from the same tag. The
-   `Release` workflow verifies the tag, builds the collection, runs
-   `galaxy-importer`, and publishes to Ansible Galaxy.
+3. Push `master` and wait for `CI` to pass completely.
+4. Tag `vX.Y.Z` on `master` and push the tag. The `Release` workflow runs
+   `CI`, publishes the CLI to PyPI, and then builds, runs `galaxy-importer`
+   on, and publishes the collection to Ansible Galaxy.
 5. Verify both the PyPI project and the Galaxy collection page.
 
 The Galaxy job runs in the protected `release` environment and reads
 `ANSIBLE_GALAXY_API_KEY`. The PyPI trusted publisher must target
-`publish-to-pypi.yml` and the `pypi` environment.
+`release.yml` and the `pypi` environment.

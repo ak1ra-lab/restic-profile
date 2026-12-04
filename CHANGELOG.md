@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Publish `ak1ra_lab.restic_profile` to Ansible Galaxy with a protected
-  release workflow that verifies the tag, builds the artifact, runs
-  `galaxy-importer`, and publishes with `ANSIBLE_GALAXY_API_KEY`
+- Publish `ak1ra_lab.restic_profile` to Ansible Galaxy alongside the PyPI CLI
+  via a unified `Release` workflow triggered by `v*` tag pushes that runs CI,
+  publishes to PyPI, runs `galaxy-importer`, and publishes to Galaxy with
+  `ANSIBLE_GALAXY_API_KEY`
 - Add the Galaxy build-import CI gate and a clean-install `ansible-doc` smoke
   test for both roles, the timer module, and all four filters
 - Add role READMEs, `meta/argument_specs.yml` variable validation schemas for

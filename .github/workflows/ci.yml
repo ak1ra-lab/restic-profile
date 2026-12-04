@@ -8,7 +8,7 @@
 name: CI
 
 on:
-  # Reusable entry point for publish-to-pypi and any future caller.
+  # Reusable entry point for release.yml and any future caller.
   workflow_call: ~
   workflow_dispatch: ~
   push:

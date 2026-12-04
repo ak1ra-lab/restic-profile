@@ -1,15 +1,22 @@
 ---
-# Build, import-check and publish ak1ra_lab.restic_profile to Ansible Galaxy.
+# Run CI, publish the Python CLI to PyPI, and publish ak1ra_lab.restic_profile
+# to Ansible Galaxy in a single serial release pipeline.
 #
-# Trigger: a published GitHub release. The release tag must be vX.Y.Z and match
-# galaxy.yml. The job runs in the protected "release" environment, which owns
-# the ANSIBLE_GALAXY_API_KEY secret. This workflow never creates tags or
-# releases and never runs from a branch push.
+# Trigger: pushing a v* Git tag (or manual workflow_dispatch on an existing
+# tag). The tag must be vX.Y.Z and match galaxy.yml and pyproject.toml
+# fallback_version. This workflow never creates tags or releases and never
+# runs from a branch push.
+#
+# The workflow file name (release.yml) and the "pypi" environment are part of
+# the PyPI trusted-publisher configuration. Renaming either requires updating
+# the project settings on PyPI first. The Galaxy job runs in the protected
+# "release" environment, which owns the ANSIBLE_GALAXY_API_KEY secret.
 name: Release
 
 on: # yamllint disable-line rule:truthy
-  release:
-    types: [published]
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       release_tag:
@@ -25,18 +32,83 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  # Run the complete reusable suite (Python tests, ansible-lint, Molecule,
+  # and the Galaxy build-import gate) before anything is uploaded.
+  ci:
+    permissions:
+      contents: read
+    # ./ is used instead of the newer $/ self-repository syntax because
+    # actionlint 1.7.12 (latest at the time of writing) cannot parse $/ yet.
+    uses: ./.github/workflows/ci.yml
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: pypi
+      url: https://pypi.org/project/restic-profile-cli/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.13"
+          enable-cache: false
+
+      - name: Install the project
+        run: uv sync --locked --group dev
+
+      - name: Verify the release tag matches galaxy.yml and pyproject.toml
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+        run: |
+          uv run --no-sync python -c '
+          import os, pathlib, sys, tomllib, yaml
+          tag = os.environ["RELEASE_TAG"]
+          galaxy_ver = yaml.safe_load(pathlib.Path("galaxy.yml").read_text(encoding="utf-8"))["version"]
+          pyproject = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))
+          fallback_ver = pyproject["tool"]["hatch"]["version"]["raw-options"]["fallback_version"]
+          if tag != f"v{galaxy_ver}":
+              sys.exit(f"release tag {tag!r} does not match galaxy.yml (v{galaxy_ver})")
+          if tag != f"v{fallback_ver}":
+              sys.exit(f"release tag {tag!r} does not match pyproject.toml fallback_version (v{fallback_ver})")
+          '
+
+      - name: Build a binary wheel and a source tarball
+        run: uv build -v --out-dir dist/python
+
+      - name: Publish package distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/python
+
+  publish-galaxy:
     name: Publish to Galaxy
+    needs: [ci, publish-pypi]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment:
       name: release
       url: https://galaxy.ansible.com/ui/repo/published/ak1ra_lab/restic_profile/
+    permissions:
+      contents: read
     steps:
       - name: Check out the release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
+          ref: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
           persist-credentials: false
 
       - name: Install uv
@@ -49,7 +121,7 @@ jobs:
 
       - name: Verify the release tag matches galaxy.yml
         env:
-          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
         run: |
           version=$(uv run --no-sync python -c \
             'import pathlib, yaml; print(yaml.safe_load(pathlib.Path("galaxy.yml").read_text(encoding="utf-8"))["version"])')
