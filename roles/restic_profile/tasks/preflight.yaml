@@ -219,7 +219,7 @@
       {%- set _filtered = {} -%}
       {%- for _pname, _pcfg in restic_profile_profiles.items() -%}
         {%- if (_pcfg.systemd_scope | default('system')) != 'user'
-               or ((_pcfg.systemd_user | default('')) in _existing_passwd) -%}
+               or (_existing_passwd.get(_pcfg.systemd_user | default('')) is not none) -%}
           {%- set _ = _filtered.update({_pname: _pcfg}) -%}
         {%- endif -%}
       {%- endfor -%}

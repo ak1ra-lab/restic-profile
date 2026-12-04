@@ -46,8 +46,8 @@
     - name: Assert the service account is gone
       ansible.builtin.assert:
         that:
-          - "'restic-rest-server' not in (ansible_facts['getent_passwd'] | default({}))"
-          - "'restic-rest-server' not in (ansible_facts['getent_group'] | default({}))"
+          - "(ansible_facts['getent_passwd'] | default({})).get('restic-rest-server') is none"
+          - "(ansible_facts['getent_group'] | default({})).get('restic-rest-server') is none"
         fail_msg: "service account 'restic-rest-server' still exists after teardown"
         quiet: true
 

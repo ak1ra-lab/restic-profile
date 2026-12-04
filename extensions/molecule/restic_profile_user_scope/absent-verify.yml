@@ -48,6 +48,6 @@
     - name: Assert the test user is gone
       ansible.builtin.assert:
         that:
-          - "'molecule' not in (ansible_facts['getent_passwd'] | default({}))"
+          - "(ansible_facts['getent_passwd'] | default({})).get('molecule') is none"
         fail_msg: "test user 'molecule' still exists after teardown"
         quiet: true

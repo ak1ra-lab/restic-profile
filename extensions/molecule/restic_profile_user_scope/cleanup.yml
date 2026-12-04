@@ -33,8 +33,8 @@
     - name: Remember the test user uid when it exists
       ansible.builtin.set_fact:
         _molecule_user_uid: >-
-          {{ (ansible_facts['getent_passwd'] | default({}))
-             .get('molecule', ['', ''])[1] | default('') }}
+          {{ ((ansible_facts['getent_passwd'] | default({})).get('molecule')
+              | default(['', ''], true))[1] }}
 
     - name: Stop the per-user systemd manager before removing the user
       when: _molecule_user_uid | length > 0
