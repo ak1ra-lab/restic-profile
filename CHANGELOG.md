@@ -5,17 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Changed
-
-- Rename `just ansible-collection-install` to `just collections-install` to
-  match the playbook project
-- Remove the obsolete `unit-test` and `ansible-collection-build` aliases
-- Split `just lint` into a read-only check and a new `just fmt` recipe for
-  applying ruff fixes and formatting
-
-## [0.6.0] - 2026-11-20
+## [0.6.0] - 2026-12-05
 
 ### Added
 
@@ -23,8 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   release workflow that verifies the tag, builds the artifact, runs
   `galaxy-importer`, and publishes with `ANSIBLE_GALAXY_API_KEY`
 - Add the Galaxy build-import CI gate and a clean-install `ansible-doc` smoke
-  test for both roles, the timer module, and the `deployment_plan` filter
-- Add role READMEs and filter documentation required by Galaxy import
+  test for both roles, the timer module, and all four filters
+- Add role READMEs, `meta/argument_specs.yml` variable validation schemas for
+  both roles, and filter documentation required by Galaxy import
 - Document Galaxy installation in both languages and keep the two playbooks
   in the collection artifact
 
@@ -33,24 +24,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replace the legacy `galaxy.yml` manifest with `build_ignore` and declare the
   `ak1ra_lab.general` and `community.general` runtime dependencies
 - Raise the minimum supported `ansible-core` to 2.19
+- Require non-empty `repository` and `password` fields, enforce non-negative
+  `keep_*` retention counts, and reject transient fields in TOML configuration
+- Apply `top_files_limit` to `diff_changes` in success notifications and wrap
+  the full notification pipeline in best-effort error handling
 - Split collection requirements into runtime `requirements.yaml` and
   test-only `tests/requirements.yml`
 - Rename the GitHub workflows to `.yml`, align the CI/docs/release scaffolding
   with the sibling collections, and build PyPI artifacts into `dist/python`
-- Flatten the Molecule scenarios and give each scenario its own containers;
-  enable Molecule's dependency action for the test requirements
-- Align `justfile`, pre-commit, ansible-lint, and yamlfmt configuration with
-  the sibling collections
+- Flatten the Molecule scenarios, re-enable idempotence testing, and give each
+  scenario its own containers with Molecule's dependency action
+- Align `justfile` (`collections-install`, read-only `lint` and `fmt`),
+  pre-commit, `ansible-lint`, and `yamlfmt` configuration with the sibling
+  collections
 
 ### Removed
 
-- Remove the unused `distlib` development dependency and the legacy Galaxy
-  manifest builder
+- Remove the unused `distlib` development dependency, the legacy Galaxy
+  manifest builder, and the obsolete `unit-test` and
+  `ansible-collection-build` `just` aliases
 
 ### Fixed
 
 - Include `meta/runtime.yml`, role READMEs, and filter documentation in the
   Galaxy artifact so `galaxy-importer` succeeds
+- Isolate repository and notification secrets per deployment target in
+  `restic-profile.toml` and redact secret values from CLI debug logs
+- Ensure `after` hooks run via `try`/`finally`, raise `WorkflowError` from
+  `run_unlock`, and include error details in hook-failure notifications
+- Prune stale hook scripts via `deployment_plan`, wait for the user systemd
+  D-Bus socket after enabling linger, gate `daemon-reload` on unit changes,
+  and guard check mode and absent-state lookups in `restic_profile`
+- Guard missing binaries and check mode, refresh package caches when
+  `pkg_deps` are needed, notify service restart on unit or `go_build` binary
+  changes, ensure the htpasswd parent directory exists, and fix boolean
+  casting in `restic_rest_server`
+- Harden the `deployment_plan` filters and `systemd_timer_state` module with
+  strict input validation, consistent `unit_prefix` paths, `--` option
+  termination, numeric `runtime_uid` checks, and stderr reporting
 
 ## [0.5.0] - 2026-10-24
 

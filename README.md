@@ -98,7 +98,7 @@ for the Ansible, Molecule, release, and documentation workflow.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/ak1ra-lab/restic-profile/blob/master/LICENSE).
 
 [examples]: https://ak1ra-lab.github.io/restic-profile/restic-profile/examples/
 [toml]: https://ak1ra-lab.github.io/restic-profile/restic-profile/toml-config/

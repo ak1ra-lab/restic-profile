@@ -38,7 +38,7 @@ exclude files, and manages both system-scope and user-scope systemd units.
 | `restic_profile_restic_install_source` | `package` | Install restic from the distribution, `go_build`, or use an existing binary. |
 
 The complete annotated variable reference lives in
-[`defaults/main.yaml`](defaults/main.yaml).
+[`defaults/main.yaml`](https://github.com/ak1ra-lab/restic-profile/blob/master/roles/restic_profile/defaults/main.yaml).
 
 ## Example
 

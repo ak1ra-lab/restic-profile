@@ -35,7 +35,7 @@ under systemd.
 | `restic_rest_server_private_repos` | `true` | Keep repositories private to their owner. |
 
 The complete annotated variable reference lives in
-[`defaults/main.yaml`](defaults/main.yaml).
+[`defaults/main.yaml`](https://github.com/ak1ra-lab/restic-profile/blob/master/roles/restic_rest_server/defaults/main.yaml).
 
 ## Example
 
