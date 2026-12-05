@@ -26,7 +26,7 @@ ansible-galaxy collection install ak1ra_lab.restic_profile
 ---
 collections:
   - name: ak1ra_lab.restic_profile
-    version: ">=0.6.0"
+    version: ">=0.7.0"
 ```
 
 Galaxy 会自动解析 `ak1ra_lab.general` 和 `community.general` 依赖。集合要求

@@ -27,7 +27,7 @@ Or pin it in a consumer `requirements.yml`:
 ---
 collections:
   - name: ak1ra_lab.restic_profile
-    version: ">=0.6.0"
+    version: ">=0.7.0"
 ```
 
 Galaxy resolves the `ak1ra_lab.general` and `community.general` dependencies.

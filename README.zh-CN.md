@@ -34,7 +34,7 @@ ansible-galaxy collection install ak1ra_lab.restic_profile
 ---
 collections:
   - name: ak1ra_lab.restic_profile
-    version: ">=0.6.0"
+    version: ">=0.7.0"
 ```
 
 ```shell
