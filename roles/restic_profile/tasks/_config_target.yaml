@@ -158,10 +158,8 @@
 
 - name: Deploy restic-profile.yaml for target
   become: true
-  ansible.builtin.copy:
-    content: |
-      # {{ ansible_managed }}
-      {{ _restic_profile_plan.config | ansible.builtin.to_nice_yaml(indent=2, sort_keys=false) }}
+  ansible.builtin.template:
+    src: etc/restic-profile/restic-profile.yaml.j2
     dest: "{{ _target.config_file }}"
     owner: "{{ _target.file_owner }}"
     group: "{{ _target.file_group }}"
