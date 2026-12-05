@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Support YAML (`.yaml`, `.yml`), TOML (`.toml`), and JSON (`.json`) config
+  files in the `restic-profile` CLI, with default auto-discovery of
+  `restic-profile.{yaml,yml,toml,json}` across XDG and `/etc/restic-profile`
+- Replace platform-specific notifiers with [Apprise](https://github.com/caronc/apprise)
+  (`urls: list[str]`), supporting 100+ domestic and international notification
+  channels (Telegram, DingTalk, WeCom, Feishu/Lark, Bark, Discord, Slack,
+  Matrix, Email, etc.) and multi-target fan-out per channel
+- Construct target-scoped config dicts directly inside the `deployment_plan`
+  filter plugin for lossless YAML serialization
+
+### Changed
+
+- Render `restic-profile.yaml` natively via `ansible.builtin.to_nice_yaml` in
+  the `restic_profile` role and automatically clean up legacy
+  `restic-profile.toml` files during deployment and teardown
+- Format backup success and failure notifications as escaped semantic HTML
+  directly in Python (`restic_profile.notify`) with Apprise `NotifyType.SUCCESS`
+  / `NotifyType.FAILURE` and automatic plain-text fallback for non-HTML channels
+- Inline CLI logging setup in `restic_profile.cli`
+
+### Removed
+
+- Remove `chaos-utils` and `jinja2` runtime dependencies from `pyproject.toml`
+- Remove platform-specific `[notify.*]` schemas (`telegram`, `dingtalk`,
+  `wechat`) in favor of unified Apprise `urls`
+- Remove built-in `.j2` notify templates, `global.template_dir`,
+  `restic_profile_notify_template_dir`, `restic_profile_notify_templates`, and
+  `roles/restic_profile/templates/etc/restic-profile/restic-profile.toml.j2`
+
 ## [0.6.0] - 2026-12-05
 
 ### Added

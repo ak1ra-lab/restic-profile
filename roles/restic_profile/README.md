@@ -3,7 +3,7 @@
 Deploy the `restic-profile` CLI and one systemd service/timer pair per enabled
 backup profile.
 
-The role renders the TOML configuration and per-repository credential files,
+The role renders the YAML configuration and per-repository credential files,
 installs the CLI into a dedicated virtual environment, deploys hook scripts and
 exclude files, and manages both system-scope and user-scope systemd units.
 
@@ -20,7 +20,7 @@ exclude files, and manages both system-scope and user-scope systemd units.
 
 - `restic-profile` in a virtual environment (`restic_profile_venv_dir`).
 - `/usr/local/bin/restic-profile` and `restic-profile-scope` helper links.
-- `restic-profile.toml`, repository `.env` files, exclude files, and hook
+- `restic-profile.yaml`, repository `.env` files, exclude files, and hook
   scripts under `/etc/restic-profile` (system scope) or the user's XDG
   directories (user scope).
 - One `restic-profile-<profile>.service` and optional `.timer` unit per profile.
@@ -33,7 +33,7 @@ exclude files, and manages both system-scope and user-scope systemd units.
 | `restic_profile_state` | `present` | Set to `absent` to stop timers and remove managed files. |
 | `restic_profile_repositories` | `{}` | Repository URLs, credentials, and per-repository environment. |
 | `restic_profile_profiles` | `{}` | Backup/retention profiles, schedules, hooks, and systemd overrides. |
-| `restic_profile_notify_configs` | `{}` | Telegram, DingTalk, or WeChat notification channels. |
+| `restic_profile_notify_configs` | `{}` | Apprise-backed notification channels (Telegram, DingTalk, WeCom, Feishu, Bark, Discord, Email, and more). |
 | `restic_profile_pip_install_source` | `pypi` | Install the CLI from PyPI or build the local wheel. |
 | `restic_profile_restic_install_source` | `package` | Install restic from the distribution, `go_build`, or use an existing binary. |
 

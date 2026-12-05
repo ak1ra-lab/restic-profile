@@ -9,7 +9,7 @@ restic-profile --unlock [--config PATH] [--dry-run] PROFILE
 
 | 参数                       | 别名       | 说明                                                                                                                                                    |
 | -------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--config PATH`            | `-c`       | 配置文件路径。省略时依次搜索 `$RESTIC_PROFILE_CONFIG`、`$XDG_CONFIG_HOME/restic-profile/restic-profile.toml`、`/etc/restic-profile/restic-profile.toml` |
+| `--config PATH`            | `-c`       | 配置文件路径（支持 `.yaml`、`.yml`、`.toml`、`.json`）。省略时依次搜索 `$RESTIC_PROFILE_CONFIG`、`$XDG_CONFIG_HOME/restic-profile/restic-profile.{yaml,yml,toml,json}`、`/etc/restic-profile/restic-profile.{yaml,yml,toml,json}` |
 | `--check`                  | `-C`       | 解析并验证配置文件，然后退出                                                                                                                            |
 | `--list`                   | `-l`       | 打印配置文件列表（名称、类型、计划、仓库）                                                                                                              |
 | `--unlock PROFILE`         | `-U`       | 为配置文件的仓库解除过期 restic 锁                                                                                                                      |
@@ -23,11 +23,11 @@ restic-profile --unlock [--config PATH] [--dry-run] PROFILE
 restic-profile myapp
 restic-profile myapp --dry-run                 # 空运行所有
 restic-profile myapp --dry-run notify          # 空运行 + 真实成功通知
-restic-profile myapp --config /path/to/custom.toml
+restic-profile myapp --config /path/to/custom.yaml
 
 # 验证配置
 restic-profile --check
-restic-profile --check --config /path/to/custom.toml
+restic-profile --check --config /path/to/custom.yaml
 
 # 列出配置文件
 restic-profile --list

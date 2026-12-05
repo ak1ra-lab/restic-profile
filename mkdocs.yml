@@ -12,7 +12,7 @@ site_dir: site
 nav:
   - Home: index.md
   - Ansible examples: restic-profile/examples.md
-  - TOML config template: restic-profile/toml-config.md
+  - Config template: restic-profile/config.md
   - CLI reference: restic-profile/cli.md
   - restic-rest-server: restic-rest-server.md
   - Ansible toolchain: ansible-toolchain.md
@@ -51,7 +51,7 @@ plugins:
           nav_translations:
             Home: 首页
             "Ansible examples": "Ansible 示例"
-            "TOML config template": "TOML 配置模板"
+            "Config template": "配置模板"
             "CLI reference": "CLI 参考"
             "restic-rest-server": "restic-rest-server"
             "Ansible toolchain": "Ansible 工具链"

@@ -46,14 +46,19 @@ One profile, one timer, no retention. `tag` defaults to the profile name `laptop
 
 ---
 
-## 2. Backup + retention + Telegram notification + hooks
+## 2. Backup + retention + Apprise notification + hooks
 
 ```yaml
 restic_profile_notify_configs:
   tg:
-    type: telegram
-    token: "{{ vault_telegram_bot_token }}"
-    chat_id: -1001234567890
+    urls:
+      - "tgram://{{ vault_telegram_bot_token }}/-1001234567890"
+      # Multiple Apprise URLs can be combined in one channel, e.g.:
+      # - "wecombot://{{ vault_wecom_bot_key }}"
+      # - "dingtalk://{{ vault_dingtalk_secret }}@{{ vault_dingtalk_token }}/"
+      # - "feishu://{{ vault_feishu_token }}"
+      # - "bark://api.day.app/{{ vault_bark_key }}"
+      # - "discord://{{ vault_discord_id }}/{{ vault_discord_token }}"
     env:
       HTTPS_PROXY: "http://proxy.example.com:8080"
       NO_PROXY: "localhost,127.0.0.1,.local"
@@ -308,7 +313,7 @@ state under `~/.local/share/restic-profile/`. Timers start and stop
 with the user's session without requiring `root` privileges.
 
 The `restic-profile` CLI automatically resolves config from
-`~/.config/restic-profile/restic-profile.toml` when available
+`~/.config/restic-profile/restic-profile.yaml` (or `.yml`, `.toml`, `.json`) when available
 (controlled by `$XDG_CONFIG_HOME` and `$RESTIC_PROFILE_CONFIG`).
 
 ---

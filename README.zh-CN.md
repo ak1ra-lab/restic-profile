@@ -13,10 +13,10 @@
 本仓库是一个 Ansible 集合（`ak1ra_lab.restic_profile`），以及它安装的
 `restic-profile` CLI：
 
-- **restic-profile** - 读取 TOML 配置，运行 `restic backup` / `forget` /
-  `prune`，支持钩子与即时通讯通知。
-- **restic_profile** 角色 - 部署 CLI、渲染 TOML 配置，并为每个 profile 管理一个
-  systemd 定时器（含用户级 `systemd_scope: user`）。
+- **restic-profile** - 读取 YAML、TOML 或 JSON 配置，运行 `restic backup` /
+  `forget` / `prune`，支持钩子与基于 Apprise 的多平台通知。
+- **restic_profile** 角色 - 部署 CLI、渲染 `restic-profile.yaml`，并为每个
+  profile 管理一个 systemd 定时器（含用户级 `systemd_scope: user`）。
 - **restic_rest_server** 角色 - 部署 [rest-server](https://github.com/restic/rest-server)
   实例，提供远程备份存储。
 
@@ -69,14 +69,14 @@ uv tool install restic-profile-cli
 restic-profile --help
 ```
 
-从 [TOML 配置模板][toml] 开始。
+从 [配置模板][config] 开始。
 
 ## 文档
 
 完整文档：<https://ak1ra-lab.github.io/restic-profile/zh/>
 
 - [Ansible 示例][examples]
-- [TOML 配置模板][toml]
+- [配置模板][config]
 - [CLI 参考][cli]
 - [restic-rest-server][server]
 - [Ansible 工具链][toolchain]
@@ -95,7 +95,7 @@ Ansible、Molecule、发布与文档工作流见
 [AGENTS.md](https://github.com/ak1ra-lab/restic-profile/blob/master/AGENTS.md)。
 
 [examples]: https://ak1ra-lab.github.io/restic-profile/zh/restic-profile/examples/
-[toml]: https://ak1ra-lab.github.io/restic-profile/zh/restic-profile/toml-config/
+[config]: https://ak1ra-lab.github.io/restic-profile/zh/restic-profile/config/
 [cli]: https://ak1ra-lab.github.io/restic-profile/zh/restic-profile/cli/
 [server]: https://ak1ra-lab.github.io/restic-profile/zh/restic-rest-server/
 [toolchain]: https://ak1ra-lab.github.io/restic-profile/zh/ansible-toolchain/

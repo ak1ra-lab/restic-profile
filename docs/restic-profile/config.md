@@ -1,13 +1,85 @@
-```toml
-# restic-profile.toml - well-commented starting config
+# Config template
+
+`restic-profile` accepts `.yaml` / `.yml`, `.toml`, and `.json` config files with
+the exact same schema. When `--config` is omitted, the CLI searches
+`$XDG_CONFIG_HOME/restic-profile/` and then `/etc/restic-profile/` in order for
+`restic-profile.{yaml,yml,toml,json}`. The Ansible role renders
+`restic-profile.yaml`.
+
+Notifications are powered by [Apprise](https://github.com/caronc/apprise) and
+support 100+ services (Telegram, DingTalk, WeCom, Feishu/Lark, Bark, Discord,
+Slack, Matrix, Email, ntfy, Gotify, etc.) via `urls`. Reports are formatted as
+HTML internally so Telegram/Email render rich text while non-HTML channels
+automatically downgrade to clean plain text.
+
+## YAML example (recommended / Ansible default)
+
+```yaml
+# restic-profile.yaml
 #
-# Copy this file to /etc/restic-profile/restic-profile.toml (system scope)
-# or ~/.config/restic-profile/restic-profile.toml (user scope), fill in your
+# Copy this file to /etc/restic-profile/restic-profile.yaml (system scope)
+# or ~/.config/restic-profile/restic-profile.yaml (user scope), fill in your
 # credentials and paths, then run:
 #   restic-profile --check           # validate the config
 #   restic-profile --list            # list all profiles
 #   restic-profile <profile>         # run a profile
 #   restic-profile <profile> -n      # dry-run (log commands, no execution)
+
+global:
+  restic_binary: ""       # empty = resolve `restic` from PATH
+  no_cache: false         # add --no-cache to every invocation
+  retry_lock: ""          # --retry-lock duration, e.g. "10m" (empty on restic <= 0.14)
+  unlock: false           # run `restic unlock` before every workflow
+
+repositories:
+  rest:
+    repository: "rest:https://backup.example.com:8000/user/hostname"
+    password: "replace-me"
+    rest_username: "alice"
+    rest_password: "replace-me"
+    cacert: ""
+
+notify:
+  alerts:
+    urls:
+      - "tgram://123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11/-1001234567890"
+      # - "dingtalk://secret@access_token/"
+      # - "wecombot://webhook-key"
+      # - "feishu://webhook-token"
+      # - "bark://api.day.app/device_key"
+      # - "discord://webhook_id/webhook_token"
+      # - "mailtos://user:pass@smtp.example.com"
+    top_files_limit: 3
+    env:
+      HTTPS_PROXY: "http://proxy:8080"
+
+profiles:
+  server:
+    repository_ref: "rest"
+    notify_ref: "alerts"
+    on_calendar: "daily"
+    randomized_delay_sec: "30min"
+    backup:
+      sources:
+        - "/srv/myapp"
+        - "/etc/myapp"
+      exclude_patterns:
+        - "*.log"
+        - "*.partial"
+    retention:
+      keep_hourly: 24
+      keep_daily: 14
+      keep_weekly: 8
+      keep_monthly: 12
+      prune: false
+```
+
+## Full annotated TOML reference
+
+The same structure works in TOML (and JSON):
+
+```toml
+# restic-profile.toml - well-commented starting config
 #
 # Every field shown at its default value. Delete any section you don't need.
 
@@ -17,10 +89,8 @@
 restic_binary = ""       # empty = resolve `restic` from PATH
 no_cache = false         # add --no-cache to every invocation
 retry_lock = ""          # --retry-lock duration, e.g. "10m"
-                         # Leave empty on restic ≤ 0.14 (unsupported).
+                         # Leave empty on restic <= 0.14 (unsupported).
 unlock = false           # run `restic unlock` before every workflow
-template_dir = ""        # directory with custom notify_*.md.j2 templates;
-                         # leave empty to use built-in defaults
 
 # ---- Repositories ----
 # Pick ONE backend per repository. Delete the examples you don't need.
@@ -64,38 +134,31 @@ google_access_token = ""                 # short-lived OAuth2 token;
 # RESTIC_COMPRESSION = "max"
 # RESTIC_PACK_SIZE = "64"
 
-# ---- Notifications (optional) ----
-# Supported: telegram, dingtalk, wechat.
+# ---- Notifications (optional, powered by Apprise) ----
+# See https://github.com/caronc/apprise/wiki for all supported URL schemes.
 
-[notify.telegram]
-type = "telegram"
-token = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
-chat_id = -1001234567890
-timeout = 5.0           # seconds; min 0.1
+[notify.alerts]
+urls = [
+    "tgram://123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11/-1001234567890",
+    # "dingtalk://secret@access_token/",
+    # "wecombot://webhook-key",
+    # "feishu://webhook-token",
+    # "bark://api.day.app/device_key",
+]
 top_files_limit = 3     # max files shown in success notification; 0 = disable
 
-[notify.dingtalk]
-type = "dingtalk"
-access_token = "replace-me"
-secret = ""             # optional: secret for HMAC-SHA256 signing
-
-[notify.wechat]
-type = "wechat"
-key = "replace-me"      # webhook key from WeChat Work bot
-
 # Optional: HTTP proxy for notification calls only (never affects restic)
-# [notify.telegram.env]
+# [notify.alerts.env]
 # HTTPS_PROXY = "http://proxy:8080"
 
 # ---- Profiles ----
 # Each profile maps to one systemd timer+service pair when deployed via Ansible.
-# profile_name becomes: [profiles.profile_name] and restic-profile-profile_name.{service,timer}
 # At least one of [profiles.<name>.backup] OR [profiles.<name>.retention] is required.
 
 # --- Example A: backup only ---
 [profiles.home]
 repository_ref = "rest"         # must match a key in [repositories]
-notify_ref = ""                 # reference a [notify.*] channel, e.g. "telegram"
+notify_ref = ""                 # reference a [notify.*] channel, e.g. "alerts"
 tag = "home"                    # snapshot tag; defaults to profile name
 on_calendar = "hourly"          # systemd OnCalendar=; empty disables the timer
 randomized_delay_sec = "15min"  # systemd RandomizedDelaySec=
@@ -146,7 +209,7 @@ one_file_system = false         # add --one-file-system to restic backup
 # --- Example B: backup + inline retention ---
 [profiles.server]
 repository_ref = "rest"
-notify_ref = "telegram"
+notify_ref = "alerts"
 on_calendar = "daily"
 randomized_delay_sec = "30min"
 

@@ -5,10 +5,11 @@ Profile-based [restic](https://restic.net/) wrapper, deployed with Ansible.
 This project is an Ansible collection (`ak1ra_lab.restic_profile`) that installs
 and configures the `restic-profile` CLI on local or remote hosts:
 
-- **restic-profile** CLI - reads a TOML config and runs `restic backup` /
-  `forget` / `prune` with hooks and IM notifications.
-- **restic_profile** role - deploys the CLI, renders the TOML config, and manages
-  one systemd timer per profile (including user-level `systemd_scope: user`).
+- **restic-profile** CLI - reads a YAML, TOML, or JSON config and runs
+  `restic backup` / `forget` / `prune` with hooks and Apprise notifications.
+- **restic_profile** role - deploys the CLI, renders `restic-profile.yaml`, and
+  manages one systemd timer per profile (including user-level
+  `systemd_scope: user`).
 - **restic_rest_server** role - deploys a [rest-server](https://github.com/restic/rest-server)
   instance for remote backup storage.
 
@@ -57,20 +58,20 @@ root, or systemd required:
 
 ```shell
 uv tool install restic-profile-cli
-restic-profile -c /path/to/my.toml --check
-restic-profile -c /path/to/my.toml myprofile
+restic-profile -c /path/to/my.yaml --check
+restic-profile -c /path/to/my.yaml myprofile
 ```
 
-Start from the [TOML config template](restic-profile/toml-config.md).
+Start from the [Config template](restic-profile/config.md) (YAML, TOML, and JSON share the same structure).
 
 ## Pages
 
-| You want to...                              | Start here                                            |
-| ------------------------------------------- | ----------------------------------------------------- |
-| Deploy backup profiles with Ansible         | [Ansible examples](restic-profile/examples.md)        |
-| Set up the Ansible toolchain                | [Ansible toolchain](ansible-toolchain.md)             |
-| Write a TOML config for use without Ansible | [TOML config template](restic-profile/toml-config.md) |
-| Understand CLI flags                        | [CLI reference](restic-profile/cli.md)                |
-| Deploy a backup server (rest-server)        | [restic-rest-server](restic-rest-server.md)           |
+| You want to...                                         | Start here                                       |
+| ------------------------------------------------------ | ------------------------------------------------ |
+| Deploy backup profiles with Ansible                    | [Ansible examples](restic-profile/examples.md)   |
+| Set up the Ansible toolchain                           | [Ansible toolchain](ansible-toolchain.md)        |
+| Write a YAML/TOML/JSON config for use without Ansible  | [Config template](restic-profile/config.md) |
+| Understand CLI flags                                   | [CLI reference](restic-profile/cli.md)           |
+| Deploy a backup server (rest-server)                   | [restic-rest-server](restic-rest-server.md)      |
 
 See `roles/restic_profile/defaults/main.yaml` for all role variables and their defaults.

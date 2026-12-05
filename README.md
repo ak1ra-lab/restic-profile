@@ -13,10 +13,11 @@ Profile-based [restic](https://restic.net/) wrapper, deployed with Ansible.
 This repository is an Ansible collection (`ak1ra_lab.restic_profile`) plus the
 `restic-profile` CLI it installs:
 
-- **restic-profile** - reads a TOML config and runs `restic backup` / `forget` /
-  `prune` with hooks and IM notifications.
-- **restic_profile** role - deploys the CLI, renders the TOML config, and manages
-  one systemd timer per profile (including user-level `systemd_scope: user`).
+- **restic-profile** - reads a YAML, TOML, or JSON config and runs
+  `restic backup` / `forget` / `prune` with hooks and Apprise notifications.
+- **restic_profile** role - deploys the CLI, renders `restic-profile.yaml`, and
+  manages one systemd timer per profile (including user-level
+  `systemd_scope: user`).
 - **restic_rest_server** role - deploys a [rest-server](https://github.com/restic/rest-server)
   instance for remote backup storage.
 
@@ -71,14 +72,14 @@ uv tool install restic-profile-cli
 restic-profile --help
 ```
 
-Start from the [TOML config template][toml].
+Start from the [config template][config].
 
 ## Documentation
 
 Full documentation: <https://ak1ra-lab.github.io/restic-profile/>
 
 - [Ansible examples][examples]
-- [TOML config template][toml]
+- [Config template][config]
 - [CLI reference][cli]
 - [restic-rest-server][server]
 - [Ansible toolchain][toolchain]
@@ -101,7 +102,7 @@ for the Ansible, Molecule, release, and documentation workflow.
 MIT — see [LICENSE](https://github.com/ak1ra-lab/restic-profile/blob/master/LICENSE).
 
 [examples]: https://ak1ra-lab.github.io/restic-profile/restic-profile/examples/
-[toml]: https://ak1ra-lab.github.io/restic-profile/restic-profile/toml-config/
+[config]: https://ak1ra-lab.github.io/restic-profile/restic-profile/config/
 [cli]: https://ak1ra-lab.github.io/restic-profile/restic-profile/cli/
 [server]: https://ak1ra-lab.github.io/restic-profile/restic-rest-server/
 [toolchain]: https://ak1ra-lab.github.io/restic-profile/ansible-toolchain/

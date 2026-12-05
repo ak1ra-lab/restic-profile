@@ -41,14 +41,19 @@ restic_profile_profiles:
 
 ---
 
-## 2. 备份 + 保留策略 + Telegram 通知 + 钩子
+## 2. 备份 + 保留策略 + Apprise 通知 + 钩子
 
 ```yaml
 restic_profile_notify_configs:
   tg:
-    type: telegram
-    token: "{{ vault_telegram_bot_token }}"
-    chat_id: -1001234567890
+    urls:
+      - "tgram://{{ vault_telegram_bot_token }}/-1001234567890"
+      # 同一通知渠道支持同时配置多个 Apprise URL，例如：
+      # - "wecombot://{{ vault_wecom_bot_key }}"
+      # - "dingtalk://{{ vault_dingtalk_secret }}@{{ vault_dingtalk_token }}/"
+      # - "feishu://{{ vault_feishu_token }}"
+      # - "bark://api.day.app/{{ vault_bark_key }}"
+      # - "discord://{{ vault_discord_id }}/{{ vault_discord_token }}"
     env:
       HTTPS_PROXY: "http://proxy.example.com:8080"
       NO_PROXY: "localhost,127.0.0.1,.local"
@@ -285,7 +290,7 @@ restic_profile_profiles:
 
 User-scope 配置文件需要 `systemd_scope: user` 和显式的 `systemd_user`。角色将配置部署在 `~/.config/restic-profile/` 下，单元部署在 `~/.config/systemd/user/` 下，状态部署在 `~/.local/share/restic-profile/` 下。定时器随用户会话启动和停止，无需 `root` 权限。
 
-`restic-profile` CLI 在可用时自动从 `~/.config/restic-profile/restic-profile.toml` 解析配置（由 `$XDG_CONFIG_HOME` 和 `$RESTIC_PROFILE_CONFIG` 控制）。
+`restic-profile` CLI 在可用时自动从 `~/.config/restic-profile/restic-profile.yaml`（也支持 `.yml`、`.toml`、`.json`）解析配置（由 `$XDG_CONFIG_HOME` 和 `$RESTIC_PROFILE_CONFIG` 控制）。
 
 ---
 

@@ -9,7 +9,7 @@ restic-profile --unlock [--config PATH] [--dry-run] PROFILE
 
 | Flag                       | Alias        | Purpose                                                                                                                                                                  |
 | -------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--config PATH`            | `-c`         | Config file. When omitted, searches `$RESTIC_PROFILE_CONFIG`, then `$XDG_CONFIG_HOME/restic-profile/restic-profile.toml`, then `/etc/restic-profile/restic-profile.toml` |
+| `--config PATH`            | `-c`         | Config file (`.yaml`, `.yml`, `.toml`, or `.json`). When omitted, searches `$RESTIC_PROFILE_CONFIG`, then `$XDG_CONFIG_HOME/restic-profile/restic-profile.{yaml,yml,toml,json}`, then `/etc/restic-profile/restic-profile.{yaml,yml,toml,json}` |
 | `--check`                  | `-C`         | Parse and validate the config, then exit                                                                                                                                 |
 | `--list`                   | `-l`         | Print profile table (name, type, schedule, repository)                                                                                                                   |
 | `--unlock PROFILE`         | `-U`         | Remove stale restic locks for the profile's repository                                                                                                                   |
@@ -24,11 +24,11 @@ name with any of them is rejected.
 restic-profile myapp
 restic-profile myapp --dry-run                 # dry-run all
 restic-profile myapp --dry-run notify          # dry-run + real success notification
-restic-profile myapp --config /path/to/custom.toml
+restic-profile myapp --config /path/to/custom.yaml
 
 # Validate config
 restic-profile --check
-restic-profile --check --config /path/to/custom.toml
+restic-profile --check --config /path/to/custom.yaml
 
 # List profiles
 restic-profile --list
