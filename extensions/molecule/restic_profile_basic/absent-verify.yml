@@ -8,6 +8,7 @@
   become: true
   vars:
     _removed_paths:
+      - /etc/restic-profile/restic-profile.yaml
       - /etc/restic-profile/restic-profile.toml
       - /etc/restic-profile/restic-profile-r1.env
       - /etc/restic-profile/restic-profile-r2.env

@@ -12,7 +12,14 @@
             _target.config_dir,
             restic_profile_file_prefix,
             _target.profile_names,
-            _target.hooks_dir
+            _target.hooks_dir,
+            restic_profile_notify_configs,
+            {
+              'restic_binary': restic_profile_restic_binary | default(''),
+              'no_cache': restic_profile_no_cache | default(false),
+              'retry_lock': restic_profile_retry_lock | default(''),
+              'unlock': restic_profile_unlock | default(false),
+            }
           )
       }}
   no_log: true
@@ -149,16 +156,26 @@
     restic_profile_config_dir: "{{ _target.config_dir }}"
   no_log: true
 
-- name: Deploy restic-profile.toml for target
+- name: Deploy restic-profile.yaml for target
   become: true
-  ansible.builtin.template:
-    src: etc/restic-profile/restic-profile.toml.j2
+  ansible.builtin.copy:
+    content: |
+      # {{ ansible_managed }}
+      {{ _restic_profile_plan.config | ansible.builtin.to_nice_yaml(indent=2, sort_keys=false) }}
     dest: "{{ _target.config_file }}"
     owner: "{{ _target.file_owner }}"
     group: "{{ _target.file_group }}"
     mode: "{{ _target.file_mode_secret }}"
-  vars:
-    _target_profile_names: "{{ _target.profile_names }}"
-    restic_profile_config_dir: "{{ _target.config_dir }}"
-    restic_profile_hooks_dir: "{{ _target.hooks_dir }}"
   no_log: true
+
+- name: Remove legacy or alternate config files for target
+  become: true
+  ansible.builtin.file:
+    path: "{{ [_target.config_dir, _legacy_cfg_name] | ansible.builtin.path_join }}"
+    state: absent
+  loop:
+    - restic-profile.toml
+    - restic-profile.yml
+    - restic-profile.json
+  loop_control:
+    loop_var: _legacy_cfg_name

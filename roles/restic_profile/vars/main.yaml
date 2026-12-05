@@ -7,8 +7,8 @@ restic_profile_pkg_restic: restic
 # str: dedicated restic-profile configuration directory
 restic_profile_config_dir: /etc/restic-profile
 
-# str: restic-profile TOML config file path
-restic_profile_config_file: "{{ restic_profile_config_dir }}/restic-profile.toml"
+# str: restic-profile YAML config file path
+restic_profile_config_file: "{{ restic_profile_config_dir }}/restic-profile.yaml"
 
 # str: directory for role-managed hook scripts copied or rendered from the control node
 restic_profile_hooks_dir: "{{ restic_profile_config_dir }}/hooks.d"

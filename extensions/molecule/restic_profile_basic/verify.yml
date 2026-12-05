@@ -7,7 +7,7 @@
   gather_facts: false
   become: true
   vars:
-    _config_file: /etc/restic-profile/restic-profile.toml
+    _config_file: /etc/restic-profile/restic-profile.yaml
     _env_file: /etc/restic-profile/restic-profile-r1.env
     _exclude_file: /etc/restic-profile/restic-profile-test_backup.exclude
     _bin: /var/lib/restic-profile/venv/bin/restic-profile
@@ -15,12 +15,12 @@
     _scope_helper: /usr/local/bin/restic-profile-scope
     _expected_password: 'molecule-"pw"\test'
   tasks:
-    - name: Collect the TOML config
+    - name: Collect the YAML config
       ansible.builtin.stat:
         path: "{{ _config_file }}"
       register: _config_stat
 
-    - name: Assert the TOML config exists with restrictive permissions
+    - name: Assert the YAML config exists with restrictive permissions
       ansible.builtin.assert:
         that:
           - _config_stat.stat.exists
@@ -31,27 +31,27 @@
         fail_msg: "unexpected {{ _config_file }} state: {{ _config_stat.stat }}"
         quiet: true
 
-    - name: Read the TOML config
+    - name: Read the YAML config
       ansible.builtin.slurp:
         src: "{{ _config_file }}"
       register: _config_content
 
-    - name: Assert the TOML config contains the expected sections and values
+    - name: Assert the YAML config contains the expected sections and values
       vars:
-        _toml: "{{ _config_content.content | ansible.builtin.b64decode }}"
+        _yaml: "{{ _config_content.content | ansible.builtin.b64decode | ansible.builtin.from_yaml }}"
       ansible.builtin.assert:
         that:
-          - "'[profiles.\"test_backup\"]' in _toml"
-          - "'[profiles.\"test_prune\"]' in _toml"
-          - "'[repositories.\"r1\"]' in _toml"
-          - "'no_cache = true' in _toml"
-          - "'retry_lock = \"5m\"' in _toml"
-          - "'repository = \"/tmp/restic-profile-repos/test_backup\"' in _toml"
-          - "'exclude_file = \"/etc/restic-profile/restic-profile-test_backup.exclude\"' in _toml"
-          - "'before = [' in _toml"
-          - "'before backup' in _toml"
-          - "'prune = true' in _toml"
-        fail_msg: "unexpected TOML content:\n{{ _toml }}"
+          - "'test_backup' in _yaml['profiles']"
+          - "'test_prune' in _yaml['profiles']"
+          - "'r1' in _yaml['repositories']"
+          - _yaml['global']['no_cache']
+          - _yaml['global']['retry_lock'] == '5m'
+          - _yaml['repositories']['r1']['repository'] == '/tmp/restic-profile-repos/test_backup'
+          - _yaml['repositories']['r1']['password'] == _expected_password
+          - _yaml['profiles']['test_backup']['backup']['exclude_file'] == '/etc/restic-profile/restic-profile-test_backup.exclude'
+          - "'echo \"before backup\"' in _yaml['profiles']['test_backup']['hooks']['before']"
+          - _yaml['profiles']['test_prune']['retention']['prune']
+        fail_msg: "unexpected YAML content:\n{{ _config_content.content | ansible.builtin.b64decode }}"
         quiet: true
 
     - name: Collect the repository env file
@@ -157,7 +157,7 @@
         that:
           - "'CPUQuota=100%' in _service"
           - "'ExecStart=/var/lib/restic-profile/venv/bin/restic-profile test_backup' in _service"
-          - "'--config /etc/restic-profile/restic-profile.toml' in _service"
+          - "'--config /etc/restic-profile/restic-profile.yaml' in _service"
         fail_msg: "unexpected service unit content:\n{{ _service }}"
         quiet: true
 

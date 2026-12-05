@@ -1,7 +1,7 @@
 ---
 # restic_profile_user_scope scenario - install the local wheel and deploy both
 # a user-scope profile and a system-scope profile on the same host to verify
-# secret isolation, shared notify template dir ownership, and linger setup.
+# secret isolation and linger setup.
 
 - name: Converge user-scope and system-scope restic_profile targets
   hosts: test_resources_debian
@@ -16,9 +16,6 @@
 
     restic_profile_no_cache: true
     restic_profile_retry_lock: "5m"
-    restic_profile_notify_template_dir: /etc/restic-profile/templates
-    restic_profile_notify_templates:
-      notify_failure.md.j2: "Failed: {{ '{{ profile }}' }}\n"
 
     restic_profile_repositories:
       r1:
@@ -30,8 +27,8 @@
 
     restic_profile_notify_configs:
       sys_notify:
-        type: dingtalk
-        access_token: "sys-only-token"
+        urls:
+          - "dingtalk://sys-only-token/"
 
     restic_profile_profiles:
       test_user:

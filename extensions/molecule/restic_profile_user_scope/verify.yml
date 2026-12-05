@@ -1,7 +1,6 @@
 ---
 # restic_profile_user_scope scenario - assert the user-scoped config, env,
-# units, secret isolation, shared notify template dir ownership, CLI paths,
-# linger state, and active timer.
+# units, secret isolation, CLI paths, linger state, and active timer.
 
 - name: Verify the converged user-scope state
   hosts: test_resources_debian
@@ -9,10 +8,9 @@
   become: true
   vars:
     _config_dir: /home/molecule/.config/restic-profile
-    _config_file: "{{ _config_dir }}/restic-profile.toml"
+    _config_file: "{{ _config_dir }}/restic-profile.yaml"
     _env_file: "{{ _config_dir }}/restic-profile-r1.env"
     _unit_dir: /home/molecule/.config/systemd/user
-    _template_dir: /etc/restic-profile/templates
     _bin: /var/lib/restic-profile/venv/bin/restic-profile
     _cli_link: /usr/local/bin/restic-profile
     _scope_helper: /usr/local/bin/restic-profile-scope
@@ -27,7 +25,7 @@
       ansible.builtin.set_fact:
         _molecule_user_uid: "{{ ansible_facts['getent_passwd']['molecule'][1] }}"
 
-    - name: Collect the user-scoped config, env, units, shared templates, and CLI paths
+    - name: Collect the user-scoped config, env, units, and CLI paths
       ansible.builtin.stat:
         path: "{{ _check_path }}"
       loop:
@@ -39,13 +37,11 @@
         - "{{ _bin }}"
         - "{{ _cli_link }}"
         - "{{ _scope_helper }}"
-        - "{{ _template_dir }}"
-        - "{{ _template_dir }}/notify_failure.md.j2"
       loop_control:
         loop_var: _check_path
       register: _user_stat
 
-    - name: Assert the user-scoped files and shared templates have expected modes and ownership
+    - name: Assert the user-scoped files have expected modes and ownership
       ansible.builtin.assert:
         that:
           - _user_stat.results[0].stat.exists
@@ -71,12 +67,6 @@
           - _user_stat.results[6].stat.lnk_source == _bin
           - _user_stat.results[7].stat.exists
           - _user_stat.results[7].stat.executable
-          - _user_stat.results[8].stat.isdir
-          - _user_stat.results[8].stat.pw_name == 'root'
-          - _user_stat.results[8].stat.gr_name == 'root'
-          - _user_stat.results[9].stat.isreg
-          - _user_stat.results[9].stat.pw_name == 'root'
-          - _user_stat.results[9].stat.gr_name == 'root'
         fail_msg: "unexpected user-scope file state: {{ _user_stat.results }}"
         quiet: true
 
@@ -100,25 +90,26 @@
           unexpected RESTIC_PASSWORD: {{ _user_sourced_password.stdout | ansible.builtin.to_json }}
         quiet: true
 
-    - name: Read the user-scoped TOML config
+    - name: Read the user-scoped YAML config
       ansible.builtin.slurp:
         src: "{{ _config_file }}"
       register: _user_config_content
 
     - name: Assert the user config contains only its own profile and does not leak system secrets
       vars:
-        _toml: "{{ _user_config_content.content | ansible.builtin.b64decode }}"
+        _raw: "{{ _user_config_content.content | ansible.builtin.b64decode }}"
+        _yaml: "{{ _raw | ansible.builtin.from_yaml }}"
       ansible.builtin.assert:
         that:
-          - "'[profiles.\"test_user\"]' in _toml"
-          - "'[repositories.\"r1\"]' in _toml"
-          - "'repository = \"/tmp/restic-profile-user-repo\"' in _toml"
-          - "'[profiles.\"test_sys\"]' not in _toml"
-          - "'[repositories.\"r_sys\"]' not in _toml"
-          - "'system-only-secret' not in _toml"
-          - "'[notify.\"sys_notify\"]' not in _toml"
-          - "'sys-only-token' not in _toml"
-        fail_msg: "unexpected user-scope TOML content:\n{{ _toml }}"
+          - "'test_user' in _yaml['profiles']"
+          - "'r1' in _yaml['repositories']"
+          - _yaml['repositories']['r1']['repository'] == '/tmp/restic-profile-user-repo'
+          - "'test_sys' not in _yaml['profiles']"
+          - "'r_sys' not in _yaml['repositories']"
+          - "'system-only-secret' not in _raw"
+          - "'sys_notify' not in _raw"
+          - "'sys-only-token' not in _raw"
+        fail_msg: "unexpected user-scope YAML content:\n{{ _raw }}"
         quiet: true
 
     - name: Validate the user-scoped config with the CLI

@@ -363,7 +363,7 @@ def test_targets_system_scope_paths(filters: Any, scope_profiles: dict, passwd: 
     assert t["home"] == ""
     assert t["uid"] == ""
     assert t["config_dir"] == "/etc/restic-profile"
-    assert t["config_file"] == "/etc/restic-profile/restic-profile.toml"
+    assert t["config_file"] == "/etc/restic-profile/restic-profile.yaml"
     assert t["hooks_dir"] == "/etc/restic-profile/hooks.d"
     assert t["state_dir"] == SYSTEM_STATE_DIR
     assert t["unit_dir"] == "/etc/systemd/system"
@@ -385,7 +385,7 @@ def test_targets_user_scope_xdg_paths(filters: Any, scope_profiles: dict, passwd
     assert alice["home"] == "/home/alice"
     assert alice["uid"] == 1001
     assert alice["config_dir"] == "/home/alice/.config/restic-profile"
-    assert alice["config_file"] == ("/home/alice/.config/restic-profile/restic-profile.toml")
+    assert alice["config_file"] == ("/home/alice/.config/restic-profile/restic-profile.yaml")
     assert alice["hooks_dir"] == "/home/alice/.config/restic-profile/hooks.d"
     assert alice["state_dir"] == "/home/alice/.local/share/restic-profile"
     assert alice["unit_dir"] == "/home/alice/.config/systemd/user"
@@ -615,3 +615,149 @@ def test_filter_module_exports_all_four_filters(filters: Any) -> None:
         "orphan_targets",
         "user_scope_users",
     }
+
+
+def test_plan_config_roundtrips_through_yaml_and_load_config(
+    filters: Any,
+    tmp_path: Path,
+) -> None:
+    """plan['config'] serializes cleanly to YAML and validates with load_config()."""
+    import yaml
+
+    from restic_profile.config import load_config
+
+    repos = {
+        "r1": {
+            "repository": "/srv/restic/r1",
+            "password": 'molecule-"pw"\\test',
+            "env": {"RESTIC_COMPRESSION": "max"},
+        },
+        "r_unused": {
+            "repository": "/srv/restic/unused",
+            "password": "should-not-leak",
+        },
+    }
+    notifies = {
+        "alerts": {
+            "urls": ["tgram://tok/123", "wecombot://key"],
+            "top_files_limit": 2,
+            "env": {"HTTPS_PROXY": "http://proxy:8080"},
+        },
+        "sys_only": {
+            "urls": ["dingtalk://secret-token/"],
+        },
+    }
+    profs = {
+        "app": {
+            "repository_ref": "r1",
+            "notify_ref": "alerts",
+            "enabled": True,
+            "systemd_scope": "user",
+            "systemd_user": "alice",
+            "persistent": False,
+            "cpu_quota": "50%",
+            "on_calendar": "daily",
+            "randomized_delay_sec": "10min",
+            "hooks": {
+                "shell": "/bin/bash",
+                "before": ['echo "before backup"\necho second line'],
+                "before_scripts": ["hooks/prep.sh"],
+            },
+            "backup": {
+                "sources": ["/home/alice/data"],
+                "exclude_patterns": ["*.tmp"],
+                "exclude_file_content": "*.log\n",
+                "one_file_system": True,
+            },
+            "retention": {
+                "keep_daily": 7,
+                "prune": True,
+            },
+        },
+        "other": {
+            "repository_ref": "r_unused",
+            "notify_ref": "sys_only",
+            "enabled": True,
+            "backup": {"sources": ["/srv/other"]},
+        },
+    }
+
+    plan = filters.deployment_plan(
+        profs,
+        repos,
+        "/home/alice/.config/restic-profile",
+        UNIT_PREFIX,
+        profile_names=["app"],
+        hooks_dir="/home/alice/.config/restic-profile/hooks.d",
+        notify_configs=notifies,
+        global_settings={
+            "restic_binary": "/usr/local/bin/restic",
+            "no_cache": True,
+            "retry_lock": "5m",
+            "unlock": False,
+        },
+    )
+
+    yaml_text = yaml.safe_dump(plan["config"], sort_keys=False)
+    assert "should-not-leak" not in yaml_text
+    assert "secret-token" not in yaml_text
+
+    cfg_path = tmp_path / "restic-profile.yaml"
+    cfg_path.write_text(yaml_text, encoding="utf-8")
+
+    parsed = load_config(cfg_path)
+    assert list(parsed.repositories.keys()) == ["r1"]
+    assert parsed.repositories["r1"].password == 'molecule-"pw"\\test'
+    assert list(parsed.notify.keys()) == ["alerts"]
+    assert parsed.notify["alerts"].urls == ["tgram://tok/123", "wecombot://key"]
+    assert parsed.notify["alerts"].top_files_limit == 2
+    assert list(parsed.profiles.keys()) == ["app"]
+
+    app = parsed.profiles["app"]
+    assert app.no_cache is True
+    assert app.retry_lock == "5m"
+    assert app.restic_binary == "/usr/local/bin/restic"
+    assert app.backup is not None
+    assert app.backup.exclude_file == "/home/alice/.config/restic-profile/restic-profile-app.exclude"
+    assert app.hooks.shell == "/bin/bash"
+    assert app.hooks.before == [
+        'echo "before backup"\necho second line',
+        "/home/alice/.config/restic-profile/hooks.d/restic-profile-app.before-01.sh",
+    ]
+    assert app.resolved_notifier is not None
+    assert app.resolved_notifier.urls == ["tgram://tok/123", "wecombot://key"]
+
+
+def test_plan_rejects_unknown_notify_ref_when_notify_configs_passed(
+    filters: Any,
+    repositories: dict,
+) -> None:
+    profs = {
+        "p": {
+            "repository_ref": "r1",
+            "notify_ref": "missing",
+            "enabled": True,
+            "backup": {"sources": ["/data"]},
+        }
+    }
+    with pytest.raises(filters.AnsibleFilterError, match="notify config 'missing'"):
+        filters.deployment_plan(profs, repositories, CONFIG_DIR, UNIT_PREFIX, notify_configs={})
+
+
+def test_plan_rejects_invalid_notify_urls(filters: Any, repositories: dict) -> None:
+    profs = {
+        "p": {
+            "repository_ref": "r1",
+            "notify_ref": "bad",
+            "enabled": True,
+            "backup": {"sources": ["/data"]},
+        }
+    }
+    with pytest.raises(filters.AnsibleFilterError, match="non-empty 'urls' list"):
+        filters.deployment_plan(
+            profs,
+            repositories,
+            CONFIG_DIR,
+            UNIT_PREFIX,
+            notify_configs={"bad": {"urls": []}},
+        )

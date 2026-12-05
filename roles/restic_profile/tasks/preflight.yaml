@@ -156,15 +156,19 @@
       restic_profile_notify_configs must be a dict (mapping), got:
       {{ restic_profile_notify_configs | ansible.builtin.type_debug }}
 
-- name: Assert each notify config has a valid type
+- name: Assert each notify config has valid urls
   when: restic_profile_notify_configs | length > 0
   ansible.builtin.assert:
     that:
       - _ncfg_item.value is mapping
-      - _ncfg_item.value.type | default('') in ['telegram', 'dingtalk', 'wechat']
+      - _ncfg_item.value.urls is defined
+      - _ncfg_item.value.urls is sequence
+      - _ncfg_item.value.urls is not string
+      - (_ncfg_item.value.urls | length) > 0
+      - (_ncfg_item.value.urls | map('string') | map('trim') | reject('equalto', '') | list | length) == (_ncfg_item.value.urls | length)
     fail_msg: >-
       Notify config {{ _ncfg_item.key }}: must be a dict (mapping) with a
-      valid 'type' field (telegram, dingtalk, or wechat).
+      non-empty 'urls' list of Apprise URL strings.
   loop: "{{ restic_profile_notify_configs | ansible.builtin.dict2items }}"
   loop_control:
     loop_var: _ncfg_item

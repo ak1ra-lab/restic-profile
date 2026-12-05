@@ -9,9 +9,9 @@
   vars:
     _removed_paths:
       - /home/molecule
+      - /etc/restic-profile/restic-profile.yaml
       - /etc/restic-profile/restic-profile.toml
       - /etc/restic-profile/restic-profile-r_sys.env
-      - /etc/restic-profile/templates
       - /etc/systemd/system/restic-profile-test_sys.service
       - /etc/systemd/system/restic-profile-test_sys.timer
       - /var/lib/systemd/linger/molecule

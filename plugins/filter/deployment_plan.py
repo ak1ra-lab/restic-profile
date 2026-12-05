@@ -18,7 +18,7 @@ Both filters are pure Python and do not import Ansible at runtime (a fallback
 from __future__ import annotations
 
 import posixpath
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 try:  # pragma: no cover - only inside Ansible runtime
@@ -36,8 +36,9 @@ version_added: "0.1.0"
 short_description: Build the restic-profile deployment plan
 description:
   - Compute the service units, exclude files, repository environment files,
-    managed hook files, referenced repository/notify names, and expected paths
-    from the role's profile and repository definitions.
+    managed hook files, referenced repository/notify names, structured YAML
+    configuration payload, and expected paths from the role's profile and
+    repository definitions.
   - The same plugin file also exports C(deployment_targets),
     C(orphan_targets) and C(user_scope_users), which group enabled profiles by
     systemd scope and user and compute the paths used for orphan cleanup.
@@ -74,6 +75,18 @@ options:
       - Optional directory where managed hook scripts/templates are written.
       - Defaults to C(<config_dir>/hooks.d).
     type: str
+    required: false
+  notify_configs:
+    description:
+      - Optional mapping of Apprise notification channel definitions, normally
+        C(restic_profile_notify_configs).
+    type: dict
+    required: false
+  global_settings:
+    description:
+      - Optional mapping of global CLI defaults (C(restic_binary), C(no_cache),
+        C(retry_lock), C(unlock)).
+    type: dict
     required: false
 author:
   - ak1ra
@@ -162,17 +175,37 @@ _value:
         - Absolute managed hook file paths used for stale-file detection.
       type: list
       elements: str
+    config:
+      description:
+        - Target-scoped structured configuration dictionary ready to be
+          serialized to C(restic-profile.yaml).
+      type: dict
 """
 
 _HOOK_PHASES = ("prevalidate", "before", "after", "failure", "success")
 _VALID_SCOPES = frozenset({"system", "user"})
+_RETENTION_KEEP_FIELDS = (
+    "keep_last",
+    "keep_hourly",
+    "keep_daily",
+    "keep_weekly",
+    "keep_monthly",
+    "keep_yearly",
+)
 
 
 def _clean_str(value: Any, default: str = "") -> str:
-    """Return a stripped string for *value*, treating None as *default*."""
+    """Return a stripped plain string for *value*, treating None as *default*."""
     if value is None:
         return default
     return str(value).strip()
+
+
+def _plain_str(value: Any, default: str = "") -> str:
+    """Return an unstripped plain built-in ``str`` for *value*."""
+    if value is None:
+        return default
+    return str(value)
 
 
 def _truthy(value: Any, default: bool = True) -> bool:
@@ -214,6 +247,131 @@ def _require_mapping(value: Any, name: str) -> Mapping[str, Any]:
     return value
 
 
+def _str_dict(value: Any, name: str) -> dict[str, str]:
+    mapping = _require_mapping(value, name)
+    return {str(k): str(v) for k, v in mapping.items()}
+
+
+def _build_repository_config(rname: str, raw: Any) -> dict[str, Any]:
+    """Build a plain-Python repository config mapping for *rname*."""
+    r = _require_mapping(raw, f"repositories.{rname}")
+    entry: dict[str, Any] = {
+        "repository": _plain_str(r.get("repository")),
+        "password": _plain_str(r.get("password")),
+    }
+    if _plain_str(r.get("rest_username")):
+        entry["rest_username"] = _plain_str(r.get("rest_username"))
+        entry["rest_password"] = _plain_str(r.get("rest_password"))
+    if _plain_str(r.get("cacert")):
+        entry["cacert"] = _plain_str(r.get("cacert"))
+    if _plain_str(r.get("aws_access_key_id")):
+        entry["aws_default_region"] = _plain_str(r.get("aws_default_region"))
+        entry["aws_access_key_id"] = _plain_str(r.get("aws_access_key_id"))
+        entry["aws_secret_access_key"] = _plain_str(r.get("aws_secret_access_key"))
+    if _plain_str(r.get("google_project_id")):
+        entry["google_project_id"] = _plain_str(r.get("google_project_id"))
+        entry["google_application_credentials"] = _plain_str(r.get("google_application_credentials"))
+        entry["google_access_token"] = _plain_str(r.get("google_access_token"))
+    if r.get("env"):
+        entry["env"] = _str_dict(r["env"], f"repositories.{rname}.env")
+    return entry
+
+
+def _build_notify_config(nname: str, raw: Any) -> dict[str, Any]:
+    """Build a plain-Python Apprise notify channel config for *nname*."""
+    ncfg = _require_mapping(raw, f"notify.{nname}")
+    raw_urls = ncfg.get("urls")
+    if isinstance(raw_urls, (str, bytes)) or not isinstance(raw_urls, Sequence) or len(raw_urls) == 0:
+        raise AnsibleFilterError(f"Notify config '{nname}' must define a non-empty 'urls' list.")
+    urls: list[str] = []
+    for url in raw_urls:
+        cleaned = _clean_str(url)
+        if not cleaned:
+            raise AnsibleFilterError(f"Notify config '{nname}' contains an empty URL entry.")
+        urls.append(cleaned)
+
+    entry: dict[str, Any] = {"urls": urls}
+    if "top_files_limit" in ncfg and ncfg["top_files_limit"] is not None:
+        entry["top_files_limit"] = int(ncfg["top_files_limit"])
+    if ncfg.get("env"):
+        entry["env"] = _str_dict(ncfg["env"], f"notify.{nname}.env")
+    return entry
+
+
+def _build_profile_config(
+    pname: str,
+    profile_map: Mapping[str, Any],
+    *,
+    ref: str,
+    notify_ref: str,
+    exclude_path: str | None,
+    managed_hooks: Mapping[str, list[str]],
+) -> dict[str, Any]:
+    """Build a plain-Python CLI profile config dict (stripping Ansible-only keys)."""
+    entry: dict[str, Any] = {"repository_ref": ref}
+
+    if _plain_str(profile_map.get("tag")):
+        entry["tag"] = _plain_str(profile_map.get("tag"))
+    if profile_map.get("on_calendar") is not None:
+        entry["on_calendar"] = _plain_str(profile_map.get("on_calendar"))
+    if profile_map.get("randomized_delay_sec") is not None:
+        entry["randomized_delay_sec"] = _plain_str(profile_map.get("randomized_delay_sec"))
+
+    # Per-profile runtime overrides: preserve explicit values; omit unset keys so [global] applies.
+    if "restic_binary" in profile_map and profile_map["restic_binary"] is not None:
+        entry["restic_binary"] = _plain_str(profile_map["restic_binary"])
+    if "no_cache" in profile_map and profile_map["no_cache"] is not None:
+        entry["no_cache"] = _truthy(profile_map["no_cache"], default=False)
+    if "retry_lock" in profile_map and profile_map["retry_lock"] is not None:
+        entry["retry_lock"] = _plain_str(profile_map["retry_lock"])
+    if "unlock" in profile_map and profile_map["unlock"] is not None:
+        entry["unlock"] = _truthy(profile_map["unlock"], default=False)
+
+    if notify_ref:
+        entry["notify_ref"] = notify_ref
+    if profile_map.get("env"):
+        entry["env"] = _str_dict(profile_map["env"], f"profiles.{pname}.env")
+
+    backup = profile_map.get("backup")
+    if isinstance(backup, Mapping):
+        backup_cfg: dict[str, Any] = {
+            "sources": [_plain_str(s) for s in (backup.get("sources") or [])],
+        }
+        if "exclude_patterns" in backup and backup["exclude_patterns"] is not None:
+            backup_cfg["exclude_patterns"] = [_plain_str(p) for p in backup["exclude_patterns"]]
+        if exclude_path:
+            backup_cfg["exclude_file"] = exclude_path
+        elif _plain_str(backup.get("exclude_file")):
+            backup_cfg["exclude_file"] = _plain_str(backup.get("exclude_file"))
+        if "one_file_system" in backup and backup["one_file_system"] is not None:
+            backup_cfg["one_file_system"] = _truthy(backup["one_file_system"], default=False)
+        entry["backup"] = backup_cfg
+
+    retention = profile_map.get("retention")
+    if isinstance(retention, Mapping):
+        retention_cfg: dict[str, Any] = {field: int(retention.get(field) or 0) for field in _RETENTION_KEEP_FIELDS}
+        if "prune" in retention and retention["prune"] is not None:
+            retention_cfg["prune"] = _truthy(retention["prune"], default=False)
+        if "forget_current_host" in retention and retention["forget_current_host"] is not None:
+            retention_cfg["forget_current_host"] = _truthy(retention["forget_current_host"], default=True)
+        entry["retention"] = retention_cfg
+
+    hooks = profile_map.get("hooks")
+    hooks_map: Mapping[str, Any] = hooks if isinstance(hooks, Mapping) else {}
+    hooks_shell = _plain_str(hooks_map.get("shell"), default="/bin/sh") or "/bin/sh"
+    hooks_cfg: dict[str, Any] = {}
+    for phase in _HOOK_PHASES:
+        inline_cmds = [_plain_str(cmd) for cmd in (hooks_map.get(phase) or [])]
+        managed_cmds = list(managed_hooks.get(phase, []))
+        combined = inline_cmds + managed_cmds
+        if combined:
+            hooks_cfg[phase] = combined
+    if hooks_cfg or hooks_shell != "/bin/sh":
+        entry["hooks"] = {"shell": hooks_shell, **hooks_cfg}
+
+    return entry
+
+
 def deployment_plan(
     profiles: dict[str, Any],
     repositories: dict[str, Any],
@@ -221,6 +379,8 @@ def deployment_plan(
     unit_prefix: str,
     profile_names: list[str] | None = None,
     hooks_dir: str | None = None,
+    notify_configs: dict[str, Any] | None = None,
+    global_settings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute the deployment plan from profile and repository definitions.
 
@@ -243,31 +403,26 @@ def deployment_plan(
     hooks_dir:
         Optional directory where managed hook scripts and templates are placed.
         Defaults to ``<config_dir>/hooks.d``.
+    notify_configs:
+        Optional ``restic_profile_notify_configs`` dict used to populate
+        ``plan["config"]["notify"]`` for referenced notify channels.
+    global_settings:
+        Optional global settings mapping (``restic_binary``, ``no_cache``,
+        ``retry_lock``, ``unlock``) used to populate ``plan["config"]["global"]``.
 
     Returns
     -------
     dict with keys:
-        ``service_units`` - list of ``{profile_name, profile, unit_name,
-        timer_enabled, has_timer}``.  ``has_timer`` is ``True`` only when
-        ``timer_enabled`` is truthy **and** ``on_calendar`` is non-empty.
-        ``exclude_files`` - list of ``{profile_name, profile, path}`` for every
-        enabled profile that defines ``backup.exclude_file_content``.
-        ``env_files`` - list of ``{key, value, path}`` for each unique
-        ``repository_ref`` referenced by enabled profiles, de-duplicated
-        in first-seen order.
-        ``hook_files`` - list of ``{profile_name, phase, kind, src, dest, index}``
-        for each managed hook script/template.
-        ``profile_hook_paths`` - ``{profile_name: {phase: [dest_path, ...]}}``.
-        ``referenced_repositories`` - unique ``repository_ref`` names in order.
-        ``referenced_notify_refs`` - unique non-empty ``notify_ref`` names in order.
-        ``expected_unit_names`` - list of unit base names (without
-        ``.service``/``.timer`` suffix); used for stale-file detection.
-        ``expected_exclude_paths`` - list of absolute paths; same purpose.
-        ``expected_env_paths`` - list of absolute paths; same purpose.
-        ``expected_hook_paths`` - list of absolute hook file paths; same purpose.
+        ``service_units``, ``exclude_files``, ``env_files``, ``hook_files``,
+        ``profile_hook_paths``, ``referenced_repositories``,
+        ``referenced_notify_refs``, ``expected_unit_names``,
+        ``expected_exclude_paths``, ``expected_env_paths``,
+        ``expected_hook_paths``, and ``config``.
     """
     profiles_map = _require_mapping(profiles, "profiles")
     repositories_map = _require_mapping(repositories, "repositories")
+    notify_map = _require_mapping(notify_configs, "notify_configs") if notify_configs is not None else None
+    global_map = _require_mapping(global_settings, "global_settings") if global_settings is not None else {}
     effective_hooks_dir = hooks_dir if hooks_dir is not None else _join(config_dir, _HOOKS_DIRNAME)
 
     plan: dict[str, Any] = {
@@ -282,10 +437,12 @@ def deployment_plan(
         "expected_exclude_paths": [],
         "expected_env_paths": [],
         "expected_hook_paths": [],
+        "config": {},
     }
 
     seen_refs: set[str] = set()
     seen_notify_refs: set[str] = set()
+    config_profiles: dict[str, dict[str, Any]] = {}
 
     for pname, profile in profiles_map.items():
         if profile_names is not None and pname not in profile_names:
@@ -312,6 +469,7 @@ def deployment_plan(
         plan["expected_unit_names"].append(unit_name)
 
         # --- exclude file (only when backup.exclude_file_content is non-empty) ---
+        exclude_path: str | None = None
         backup = profile_map.get("backup")
         if isinstance(backup, Mapping):
             content = backup.get("exclude_file_content", "")
@@ -351,9 +509,9 @@ def deployment_plan(
             plan["referenced_notify_refs"].append(notify_ref)
 
         # --- managed hook scripts & templates ---
+        profile_phases: dict[str, list[str]] = {}
         hooks = profile_map.get("hooks")
         if isinstance(hooks, Mapping):
-            profile_phases: dict[str, list[str]] = {}
             for phase in _HOOK_PHASES:
                 scripts = hooks.get(f"{phase}_scripts") or []
                 templates = hooks.get(f"{phase}_templates") or []
@@ -396,6 +554,43 @@ def deployment_plan(
             if profile_phases:
                 plan["profile_hook_paths"][pname] = profile_phases
 
+        config_profiles[str(pname)] = _build_profile_config(
+            str(pname),
+            profile_map,
+            ref=ref,
+            notify_ref=notify_ref,
+            exclude_path=exclude_path,
+            managed_hooks=profile_phases,
+        )
+
+    config_global: dict[str, Any] = {
+        "restic_binary": _plain_str(global_map.get("restic_binary")),
+        "no_cache": _truthy(global_map.get("no_cache"), default=False),
+        "retry_lock": _plain_str(global_map.get("retry_lock")),
+        "unlock": _truthy(global_map.get("unlock"), default=False),
+    }
+
+    config_repositories: dict[str, dict[str, Any]] = {
+        str(rname): _build_repository_config(str(rname), repositories_map[rname])
+        for rname in plan["referenced_repositories"]
+    }
+
+    config_notify: dict[str, dict[str, Any]] = {}
+    if notify_map is not None:
+        for nname in plan["referenced_notify_refs"]:
+            if nname not in notify_map:
+                raise AnsibleFilterError(f"Referenced notify config '{nname}' not found in notify_configs.")
+            config_notify[str(nname)] = _build_notify_config(str(nname), notify_map[nname])
+
+    config_payload: dict[str, Any] = {
+        "global": config_global,
+        "repositories": config_repositories,
+    }
+    if config_notify:
+        config_payload["notify"] = config_notify
+    config_payload["profiles"] = config_profiles
+    plan["config"] = config_payload
+
     return plan
 
 
@@ -408,7 +603,7 @@ _SYSTEM_STATE_DIR = "/var/lib/restic-profile"
 _SYSTEM_UNIT_DIR = "/etc/systemd/system"
 _SYSTEM_INSTALL_TARGET = "multi-user.target"
 _USER_INSTALL_TARGET = "default.target"
-_CONFIG_FILENAME = "restic-profile.toml"
+_CONFIG_FILENAME = "restic-profile.yaml"
 _HOOKS_DIRNAME = "hooks.d"
 _USER_CONFIG_SUBDIR = ".config/restic-profile"
 _USER_STATE_SUBDIR = ".local/share/restic-profile"

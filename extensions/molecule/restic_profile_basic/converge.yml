@@ -1,7 +1,7 @@
 ---
 # restic_profile_basic scenario - install the local wheel and deploy two
 # system-scope profiles. The special characters in the repository password
-# exercise TOML string escaping.
+# exercise YAML string serialization.
 
 - name: Converge restic_profile
   hosts: all

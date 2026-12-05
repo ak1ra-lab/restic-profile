@@ -1,10 +1,10 @@
 ---
 argument_specs:
   main:
-    short_description: Deploy restic-profile CLI, TOML configuration, hooks, and systemd timers
+    short_description: Deploy restic-profile CLI, YAML configuration, hooks, and systemd timers
     description:
       - Installs restic and the restic-profile CLI into a dedicated virtual environment.
-      - Renders per-target TOML configuration, repository credential env files, exclude files, and managed hook scripts.
+      - Renders per-target YAML configuration, repository credential env files, exclude files, and managed hook scripts.
       - Manages system-scope and user-scope systemd service and timer units and cleans up orphaned targets.
     author:
       - ak1ra
@@ -25,7 +25,7 @@ argument_specs:
         no_log: true
       restic_profile_notify_configs:
         description:
-          - Mapping of notification channel names to platform-specific notifier definitions.
+          - Mapping of notification channel names to Apprise URL notifier definitions.
         type: dict
         default: {}
         no_log: true
@@ -126,13 +126,3 @@ argument_specs:
           - Linker flags passed to C(go build).
         type: str
         default: "-s -w"
-      restic_profile_notify_template_dir:
-        description:
-          - Optional directory for custom Jinja2 notification report templates.
-        type: str
-        default: ""
-      restic_profile_notify_templates:
-        description:
-          - Mapping of custom notify template filenames to Jinja2 template contents.
-        type: dict
-        default: {}

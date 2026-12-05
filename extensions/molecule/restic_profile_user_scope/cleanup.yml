@@ -13,11 +13,6 @@
       vars:
         restic_profile_state: absent
 
-    - name: Remove shared notify templates directory
-      ansible.builtin.file:
-        path: /etc/restic-profile/templates
-        state: absent
-
     - name: Disable lingering for the test user
       ansible.builtin.command:
         cmd: loginctl disable-linger molecule

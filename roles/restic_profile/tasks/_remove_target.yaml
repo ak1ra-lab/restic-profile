@@ -72,11 +72,18 @@
   loop_control:
     loop_var: _found_env
 
-- name: Remove TOML config for target
+- name: Remove config files for target
   become: true
   ansible.builtin.file:
-    path: "{{ _target.config_file }}"
+    path: "{{ [_target.config_dir, _remove_cfg_name] | ansible.builtin.path_join }}"
     state: absent
+  loop:
+    - restic-profile.yaml
+    - restic-profile.yml
+    - restic-profile.toml
+    - restic-profile.json
+  loop_control:
+    loop_var: _remove_cfg_name
 
 - name: Remove hooks directory for target
   become: true
