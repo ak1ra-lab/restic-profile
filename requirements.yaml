@@ -1,9 +1,0 @@
----
-# Runtime collection dependencies for playbook consumers and local runs.
-# Keep in sync with galaxy.yml. Test-only collections live in
-# tests/requirements.yml.
-collections:
-  - name: ak1ra_lab.general
-    version: ">=0.4.0"
-  - name: community.general
-    version: ">=8.0.0"

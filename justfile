@@ -58,37 +58,39 @@ docs-serve:
 docs-build:
     NO_MKDOCS_2_WARNING=1 uv run mkdocs build --strict
 
-# Install the collection and the shared test-only collections for lint/Molecule
+# Install the released collection and its Galaxy dependencies (consumer check)
 collections-install:
+    mkdir -p .ansible/collections
+    uv run ansible-galaxy collection install --force --collections-path .ansible/collections \
+        ak1ra_lab.restic_profile
+
+# Install the working tree, test collections, and sibling general checkout
+collections-install-local:
     mkdir -p .ansible/collections
     uv run ansible-galaxy collection install --force --collections-path .ansible/collections .
     uv run ansible-galaxy collection install -r tests/requirements.yml --collections-path .ansible/collections
+    GENERAL="${GENERAL_COLLECTION:-../ansible-collection-general}"; \
+        if [ -d "$GENERAL" ]; then \
+            uv run ansible-galaxy collection install --force --collections-path .ansible/collections "$GENERAL"; \
+        else \
+            echo "local general checkout not found at $GENERAL; using the Galaxy release" >&2; \
+        fi
 
-# Install the runtime collections required by the playbooks
-ansible-requirements-install:
-    mkdir -p .ansible/collections
-    uv run ansible-galaxy collection install -r requirements.yaml -p .ansible/collections
-
-# Overlay a local sibling general checkout after the released dependencies
-collections-install-local: collections-install
-    uv run ansible-galaxy collection install --force --collections-path .ansible/collections \
-        "${GENERAL_COLLECTION:-../ansible-collection-general}"
-
-# Lint all Ansible content with ansible-lint (production profile)
-ansible-lint: collections-install
+# Lint Ansible content with ansible-lint (ansible-compat installs deps)
+ansible-lint: collections-install-local
     ANSIBLE_HOME="$PWD/.ansible" uv run ansible-lint
 
 # Run every Molecule scenario. Scenarios are flat and each one owns its
 # containers; controller-only setup is handled by the dependency action.
-molecule-test:
+molecule-test: collections-install-local
     ANSIBLE_HOME="$PWD/.ansible" uv run molecule test --all
 
 # Run one Molecule scenario by name, e.g. `just molecule-test-one restic_profile_basic`
-molecule-test-one scenario:
+molecule-test-one scenario: collections-install-local
     ANSIBLE_HOME="$PWD/.ansible" uv run molecule test -s {{scenario}}
 
 # Syntax-check every scenario's converge playbook
-molecule-syntax:
+molecule-syntax: collections-install-local
     ANSIBLE_HOME="$PWD/.ansible" uv run molecule syntax --all
 
 # List the Molecule scenarios

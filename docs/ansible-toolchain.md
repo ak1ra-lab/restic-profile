@@ -51,13 +51,18 @@ roles_path=./roles
 collections_path=./.ansible/collections
 ```
 
-Install the collection's runtime dependencies into that tree. If the playbooks
-reference the collection's own roles by FQCN (`namespace.collection.*`), install
-the collection itself there too:
+For a collection checkout, install the collection itself; `ansible-galaxy`
+also resolves the runtime dependencies declared in its `galaxy.yml`:
 
 ```shell
-ansible-galaxy collection install -r requirements.yaml -p ./.ansible/collections
 ansible-galaxy collection install --force --collections-path .ansible/collections .
+```
+
+For a playbook project that consumes published collections, install from its
+requirements file instead:
+
+```shell
+ansible-galaxy collection install -r requirements.yml -p ./.ansible/collections
 ```
 
 For lint and Molecule development, also install the test-only collections from
@@ -67,16 +72,33 @@ For lint and Molecule development, also install the test-only collections from
 ansible-galaxy collection install -r tests/requirements.yml -p ./.ansible/collections
 ```
 
+For an `ansible-builder` execution environment, keep the controller-side
+collection list in the repository's `requirements.yml` and point
+`meta/execution-environment.yml` at it:
+
+```yaml
+---
+version: 3
+dependencies:
+  galaxy: requirements.yml
+```
+
 ## Where ansible-lint installs collections
 
 `ansible-lint` does **not** honor `collections_path` from `ansible.cfg` when it
-auto-installs `requirements.yml` / `requirements.yaml`. Internally it uses
-`ansible-compat`, which derives a cache directory from the **project directory**:
+auto-installs dependencies. In non-`offline` mode, `ansible-compat`:
 
-- Run from the project root (non-`offline` mode), it installs into
-  `./.ansible/collections` - regardless of what `collections_path` says.
-- `offline: true` in the ansible-lint config disables the auto-install entirely.
-- If the project root is not writable, it falls back to a temporary directory.
+- installs the requirement files it recognizes under the project root:
+  `requirements.yml`, `roles/requirements.yml`, `collections/requirements.yml`,
+  `tests/requirements.yml`, and the `tests/integration` / `tests/unit`
+  variants. The `.yaml` spelling is **not** recognized;
+- resolves the collection under test and the runtime dependencies declared in
+  its `galaxy.yml`;
+- writes everything into `./.ansible/collections` when run from a writable
+  project root, regardless of what `collections_path` says.
+
+`offline: true` in the ansible-lint config disables the auto-install entirely.
+If the project root is not writable, it falls back to a temporary directory.
 
 Pinning `collections_path` to `./.ansible/collections` therefore matches
 `ansible-lint`'s own behavior: linting and playbook runs share one collection

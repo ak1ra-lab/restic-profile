@@ -85,7 +85,9 @@ jobs:
       - name: Install the project
         run: uv sync --locked --group dev
 
-      - name: Install the collection and test requirements
+      # Installing the checkout resolves the runtime dependencies declared in
+      # galaxy.yml; tests/requirements.yml only adds the test-only collections.
+      - name: Install the collection and test-only requirements
         run: |
           mkdir -p .ansible/collections
           uv run --no-sync ansible-galaxy collection install \

@@ -42,10 +42,12 @@ layout:
 ```shell
 git clone https://github.com/ak1ra-lab/restic-profile.git
 cd restic-profile
-ansible-galaxy collection install -r requirements.yaml -p ./.ansible/collections
 ansible-galaxy collection install --force --collections-path .ansible/collections .
 ansible-playbook playbooks/restic-profile.yaml
 ```
+
+Installing the checkout also resolves the `ak1ra_lab.general` and
+`community.general` dependencies declared in `galaxy.yml`.
 
 Then pick an example from [restic-profile examples](restic-profile/examples.md)
 and fill in your host_vars. See [Ansible toolchain](ansible-toolchain.md) for the

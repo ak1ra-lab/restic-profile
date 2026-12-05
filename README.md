@@ -54,10 +54,12 @@ inventory layout:
 ```shell
 git clone https://github.com/ak1ra-lab/restic-profile.git
 cd restic-profile
-ansible-galaxy collection install -r requirements.yaml -p ./.ansible/collections
 ansible-galaxy collection install --force --collections-path .ansible/collections .
 ansible-playbook playbooks/restic-profile.yaml
 ```
+
+Installing the checkout also resolves the `ak1ra_lab.general` and
+`community.general` dependencies declared in `galaxy.yml`.
 
 Pick an example from [Ansible examples][examples], fill in your `host_vars`, and
 run the playbook. See [Ansible toolchain][toolchain] for the control-node setup;
@@ -95,6 +97,11 @@ just lint
 just typecheck
 just test
 ```
+
+`just collections-install` installs the released collection from Galaxy for a
+consumer-style check. `just ansible-lint` and the `just molecule-*` recipes run
+`just collections-install-local` first, so they use the working tree and a
+sibling `../ansible-collection-general` checkout when it exists.
 
 See [AGENTS.md](https://github.com/ak1ra-lab/restic-profile/blob/master/AGENTS.md)
 for the Ansible, Molecule, release, and documentation workflow.

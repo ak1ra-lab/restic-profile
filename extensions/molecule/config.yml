@@ -10,8 +10,11 @@
 # pass it explicitly and set ANSIBLE_INVENTORY so the project ansible.cfg
 # cannot pull real hosts into a Molecule run.
 #
-# The collection under test is installed by ansible-compat's prerun, and the
-# test-only collections by the dependency action from tests/requirements.yml.
+# The collection under test and its galaxy.yml dependencies are installed by
+# ansible-compat's prerun, and the test-only collections by the dependency
+# action from tests/requirements.yml. The `just molecule-*` recipes run
+# `collections-install-local` first to use a local sibling general checkout;
+# otherwise the Galaxy release declared in galaxy.yml is used.
 
 ansible:
   executor:

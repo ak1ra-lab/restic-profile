@@ -39,10 +39,12 @@ Galaxy 会自动解析 `ak1ra_lab.general` 和 `community.general` 依赖。集�
 ```shell
 git clone https://github.com/ak1ra-lab/restic-profile.git
 cd restic-profile
-ansible-galaxy collection install -r requirements.yaml -p ./.ansible/collections
 ansible-galaxy collection install --force --collections-path .ansible/collections .
 ansible-playbook playbooks/restic-profile.yaml
 ```
+
+安装当前 checkout 时会同时解析 `galaxy.yml` 中声明的 `ak1ra_lab.general` 与
+`community.general` 依赖。
 
 然后从 [restic-profile 示例](restic-profile/examples.md) 中选择一个示例并填写你的
 host_vars。控制节点搭建参见 [Ansible 工具链](ansible-toolchain.md)。若从源码构建

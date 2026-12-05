@@ -51,10 +51,12 @@ Galaxy 会自动解析 `ak1ra_lab.general` 和 `community.general` 依赖。集�
 ```shell
 git clone https://github.com/ak1ra-lab/restic-profile.git
 cd restic-profile
-ansible-galaxy collection install -r requirements.yaml -p ./.ansible/collections
 ansible-galaxy collection install --force --collections-path .ansible/collections .
 ansible-playbook playbooks/restic-profile.yaml
 ```
+
+安装当前 checkout 时会同时解析 `galaxy.yml` 中声明的 `ak1ra_lab.general` 与
+`community.general` 依赖。
 
 从 [Ansible 示例][examples] 中选择一个示例，填写 `host_vars` 后运行 playbook。
 控制节点搭建参见 [Ansible 工具链][toolchain]；若从源码构建 restic
@@ -91,6 +93,11 @@ just lint
 just typecheck
 just test
 ```
+
+`just collections-install` 会从 Galaxy 安装已发布版本，用于消费者视角的检查。
+`just ansible-lint` 与 `just molecule-*` 会先运行
+`just collections-install-local`，因此使用当前工作树，并在隔壁
+`../ansible-collection-general` checkout 存在时使用它。
 
 Ansible、Molecule、发布与文档工作流见
 [AGENTS.md](https://github.com/ak1ra-lab/restic-profile/blob/master/AGENTS.md)。

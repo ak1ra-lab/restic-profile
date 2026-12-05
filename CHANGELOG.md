@@ -12,6 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add `meta/execution-environment.yml` and an execution-environment-only root
   `requirements.yml` for `ansible-builder`
 
+### Changed
+
+- Install the published collection with `just collections-install` and the
+  working tree with `just collections-install-local`; local lint and Molecule
+  recipes run `collections-install-local` first, with runtime dependencies
+  resolved from `galaxy.yml`
+- Overlay a sibling `../ansible-collection-general` checkout in
+  `collections-install-local` only when it exists, so the recipe also works in
+  CI and standalone clones
+- Document that ansible-lint recognizes `requirements.yml` locations (not
+  `requirements.yaml`) and installs the collection under test automatically
+
+### Removed
+
+- Remove the duplicated root `requirements.yaml`; the root `requirements.yml`
+  is now the execution-environment list and `tests/requirements.yml` contains
+  only the test-only collections
+- Remove the `just ansible-requirements-install` recipe; the execution
+  environment requirements are not installed separately
+
 ## [0.7.0] - 2026-12-05
 
 ### Added
