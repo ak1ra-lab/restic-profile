@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Any
 
+import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -11,6 +14,14 @@ from pydantic import (
     TypeAdapter,
     model_validator,
 )
+
+CONFIG_FILENAMES: tuple[str, ...] = (
+    "restic-profile.yaml",
+    "restic-profile.yml",
+    "restic-profile.toml",
+    "restic-profile.json",
+)
+SUPPORTED_CONFIG_EXTENSIONS: tuple[str, ...] = (".toml", ".yaml", ".yml", ".json")
 
 
 class _StrictModel(BaseModel):
@@ -26,7 +37,6 @@ class GlobalConfig(_StrictModel):
     no_cache: bool = False
     retry_lock: str = ""
     unlock: bool = False
-    template_dir: str = ""
 
 
 class HooksConfig(_StrictModel):
@@ -55,12 +65,16 @@ class HooksConfig(_StrictModel):
     success: list[str] = Field(default_factory=list)
 
 
-class _BaseNotifyConfig(_StrictModel):
-    """Shared base for per-platform notifier configs."""
+class NotifierConfig(_StrictModel):
+    """Notification channel configuration backed by Apprise URLs."""
 
+    urls: list[str] = Field(
+        min_length=1,
+        description="One or more Apprise notification URLs.",
+    )
     env: dict[str, str] = Field(
         default_factory=dict,
-        description="Environment variables injected before sending (e.g. HTTP_PROXY).",
+        description="Environment variables injected before sending (e.g. HTTPS_PROXY).",
     )
     top_files_limit: int = Field(
         default=3,
@@ -68,33 +82,16 @@ class _BaseNotifyConfig(_StrictModel):
         description="Max largest files and diff-changed files in success notification.",
     )
 
-
-class DingTalkNotifyConfig(_BaseNotifyConfig):
-    type: Literal["dingtalk"] = "dingtalk"
-    access_token: str = Field(min_length=1)
-    secret: str = ""
-
-
-class TelegramNotifyConfig(_BaseNotifyConfig):
-    type: Literal["telegram"] = "telegram"
-    token: str = Field(min_length=1)
-    chat_id: int | str
-    timeout: float = Field(default=5.0, ge=0.1)
-    send_kwargs: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Extra keyword arguments forwarded to send_rich_message / send_message.",
-    )
-
-
-class WechatWorkNotifyConfig(_BaseNotifyConfig):
-    type: Literal["wechat"] = "wechat"
-    key: str = Field(min_length=1)
-
-
-NotifierConfig = Annotated[
-    DingTalkNotifyConfig | TelegramNotifyConfig | WechatWorkNotifyConfig,
-    Field(discriminator="type"),
-]
+    @model_validator(mode="after")
+    def _validate_urls(self) -> NotifierConfig:
+        cleaned: list[str] = []
+        for url in self.urls:
+            stripped = url.strip()
+            if not stripped:
+                raise ValueError("Notifier URL entries must not be empty")
+            cleaned.append(stripped)
+        self.urls = cleaned
+        return self
 
 
 class Repository(_StrictModel):
@@ -192,7 +189,6 @@ class Profile(_StrictModel):
     # Transient runtime resolved state
     resolved_repository: Repository | None = None
     resolved_notifier: NotifierConfig | None = None
-    resolved_template_dir: str = ""
 
     @model_validator(mode="after")
     def _validate_and_set_defaults(self) -> Profile:
@@ -231,32 +227,61 @@ class ResticProfileConfig(_StrictModel):
     repositories: dict[str, Repository] = Field(default_factory=dict)
     profiles: dict[str, Profile] = Field(default_factory=dict)
     notify: dict[str, NotifierConfig] = Field(default_factory=dict)
-    template_dir: str = ""
 
 
 _KNOWN_TOP_LEVEL_SECTIONS = frozenset({"global", "repositories", "notify", "profiles"})
-_TRANSIENT_PROFILE_FIELDS = frozenset({"resolved_repository", "resolved_notifier", "resolved_template_dir"})
+_TRANSIENT_PROFILE_FIELDS = frozenset({"resolved_repository", "resolved_notifier"})
 _TABLE_ADAPTER: TypeAdapter[dict[str, dict[str, Any]]] = TypeAdapter(dict[str, dict[str, Any]])
 _NOTIFY_ADAPTER: TypeAdapter[dict[str, NotifierConfig]] = TypeAdapter(dict[str, NotifierConfig])
 
 
+def _parse_config_file(path: Path) -> dict[str, Any]:
+    """Read and parse a TOML, YAML, or JSON config file into a top-level mapping."""
+    if not path.exists():
+        raise FileNotFoundError(f"Config file not found: {path}")
+
+    suffix = path.suffix.lower()
+    if suffix == ".toml":
+        with path.open("rb") as fh:
+            raw: Any = tomllib.load(fh)
+    elif suffix in {".yaml", ".yml"}:
+        with path.open("r", encoding="utf-8") as fh:
+            try:
+                raw = yaml.safe_load(fh)
+            except yaml.YAMLError as exc:
+                raise ValueError(f"Invalid YAML in {path}: {exc}") from exc
+        if raw is None:
+            raw = {}
+    elif suffix == ".json":
+        with path.open("r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    else:
+        ext_label = path.suffix or "<no extension>"
+        supported = ", ".join(SUPPORTED_CONFIG_EXTENSIONS)
+        raise ValueError(f"Unsupported config file format {ext_label!r} for {path} (expected one of: {supported})")
+
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"Config root in {path} must be a mapping, got {type(raw).__name__}")  # noqa: TRY004
+    if not all(isinstance(k, str) for k in raw):
+        raise ValueError(f"Top-level config keys in {path} must be strings")
+
+    return dict(raw)
+
+
 def load_config(path: Path) -> ResticProfileConfig:
-    """Load and parse the TOML config at *path*.
+    """Load and parse the TOML, YAML, or JSON config at *path*.
 
     Raises
     ------
     FileNotFoundError
         When *path* does not exist.
     pydantic.ValidationError
-        When the TOML content fails schema validation.
+        When the config content fails schema validation.
     ValueError
-        When a reference between profiles, repositories, or notifiers is broken.
+        When the config syntax/format is invalid or a reference between
+        profiles, repositories, or notifiers is broken.
     """
-    if not path.exists():
-        raise FileNotFoundError(f"Config file not found: {path}")
-
-    with path.open("rb") as fh:
-        data = tomllib.load(fh)
+    data = _parse_config_file(path)
 
     unknown_sections = set(data) - _KNOWN_TOP_LEVEL_SECTIONS
     if unknown_sections:
@@ -284,7 +309,7 @@ def load_config(path: Path) -> ResticProfileConfig:
         forbidden_fields = _TRANSIENT_PROFILE_FIELDS.intersection(entry)
         if forbidden_fields:
             names = ", ".join(sorted(forbidden_fields))
-            raise ValueError(f"Profile {pname!r}: runtime-only field(s) cannot be set in TOML: {names}")
+            raise ValueError(f"Profile {pname!r}: runtime-only field(s) cannot be set in config: {names}")
         if "name" in entry and entry["name"] != pname:
             raise ValueError(f"Profile {pname!r}: 'name' field ({entry['name']!r}) must match section key")
         entry["name"] = pname
@@ -313,13 +338,10 @@ def load_config(path: Path) -> ResticProfileConfig:
                 raise ValueError(f"Profile {profile.name!r}: referenced notifier {profile.notify_ref!r} not found")
             profile.resolved_notifier = notify_data[profile.notify_ref]
 
-        profile.resolved_template_dir = global_config.template_dir
-
         profiles_data[pname] = profile
 
     return ResticProfileConfig(
         repositories=repositories_data,
         profiles=profiles_data,
         notify=notify_data,
-        template_dir=global_config.template_dir,
     )

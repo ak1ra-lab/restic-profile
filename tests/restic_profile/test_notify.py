@@ -1,26 +1,28 @@
-"""Tests for restic_profile.notify - notification formatting and dispatch."""
+"""Tests for restic_profile.notify - notification formatting and Apprise dispatch."""
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
+import os
 from unittest.mock import MagicMock, patch
 
+import apprise
 import pytest
+from apprise.conversion import convert_between
 
 from restic_profile.config import (
     BackupConfig,
-    DingTalkNotifyConfig,
+    NotifierConfig,
     Profile,
     Repository,
-    TelegramNotifyConfig,
-    WechatWorkNotifyConfig,
 )
 from restic_profile.notify import (
     _build_failure_facts,
     _build_success_facts,
     _dispatch_formatted,
     _format_duration,
+    _format_failure_html,
+    _format_success_html,
     _format_ts,
     _human_bytes,
     _inject_notify_env,
@@ -28,7 +30,6 @@ from restic_profile.notify import (
     _query_repo_stats,
     _query_snapshot,
     _query_snapshot_diff,
-    _render_notify_template,
     try_notify_failure,
     try_notify_success,
 )
@@ -48,22 +49,22 @@ from restic_profile.notify import (
         (1073741824, "1.0 GiB"),
     ],
 )
-def test_human_bytes(n, expected):
+def test_human_bytes(n: float | None, expected: str) -> None:
     assert _human_bytes(n) == expected
 
 
-def test_format_ts_valid():
+def test_format_ts_valid() -> None:
     result = _format_ts("2024-01-15T08:30:45+08:00")
     assert "2024-01-15" in result
     assert "08:30:45" in result
 
 
-def test_format_ts_invalid():
+def test_format_ts_invalid() -> None:
     assert _format_ts("not-a-timestamp") == "not-a-timestamp"
     assert _format_ts("") == ""
 
 
-def test_fmt_duration_valid():
+def test_fmt_duration_valid() -> None:
     assert (
         _format_duration(
             "2024-01-15T08:30:00+08:00",
@@ -73,7 +74,7 @@ def test_fmt_duration_valid():
     )
 
 
-def test_fmt_duration_hours():
+def test_fmt_duration_hours() -> None:
     result = _format_duration(
         "2024-01-15T08:00:00+00:00",
         "2024-01-15T10:05:00+00:00",
@@ -81,12 +82,12 @@ def test_fmt_duration_hours():
     assert result == "2h5m0s"
 
 
-def test_fmt_duration_invalid():
+def test_fmt_duration_invalid() -> None:
     assert _format_duration("bad", "also-bad") == ""
     assert _format_duration("", "") == ""
 
 
-def test_fmt_duration_negative_clamps_to_zero():
+def test_fmt_duration_negative_clamps_to_zero() -> None:
     assert (
         _format_duration(
             "2024-01-15T08:35:30+08:00",
@@ -96,25 +97,21 @@ def test_fmt_duration_negative_clamps_to_zero():
     )
 
 
-def test_inject_notify_env_sets_and_restores(monkeypatch: pytest.MonkeyPatch):
-    import os
-
+def test_inject_notify_env_sets_and_restores(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TEST_NOTIFY_FOO", raising=False)
     with _inject_notify_env({"TEST_NOTIFY_FOO": "bar"}):
         assert os.environ.get("TEST_NOTIFY_FOO") == "bar"
     assert os.environ.get("TEST_NOTIFY_FOO") is None
 
 
-def test_inject_notify_env_restores_original(monkeypatch: pytest.MonkeyPatch):
-    import os
-
+def test_inject_notify_env_restores_original(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TEST_NOTIFY_ORIG", "original")
     with _inject_notify_env({"TEST_NOTIFY_ORIG": "override"}):
         assert os.environ["TEST_NOTIFY_ORIG"] == "override"
     assert os.environ["TEST_NOTIFY_ORIG"] == "original"
 
 
-def _make_minimal_snapshot():
+def _make_minimal_snapshot() -> dict:
     return {
         "id": "abc123def456abc123def456abc123def456abc123def456abc123def456abc",
         "short_id": "abc123de",
@@ -139,14 +136,14 @@ def _make_minimal_snapshot():
     }
 
 
-def _make_minimal_largest_files():
+def _make_minimal_largest_files() -> list[dict]:
     return [
         {"name": "/data/bigfile.bin", "type": "file", "size": 524288000},
         {"name": "/data/medium.db", "type": "file", "size": 104857600},
     ]
 
 
-def _make_minimal_diff_data():
+def _make_minimal_diff_data() -> dict:
     return {
         "changes": [
             {"message_type": "change", "path": "/data/new.log", "modifier": "+"},
@@ -177,7 +174,7 @@ def _make_minimal_diff_data():
     }
 
 
-def _make_minimal_repo_stats():
+def _make_minimal_repo_stats() -> dict:
     return {
         "total_size": 12884901888,
         "total_file_count": 2048,
@@ -185,7 +182,7 @@ def _make_minimal_repo_stats():
     }
 
 
-def test_build_success_facts_has_all_keys():
+def test_build_success_facts_has_all_keys() -> None:
     snapshot = _make_minimal_snapshot()
     largest_files = _make_minimal_largest_files()
     facts = _build_success_facts(snapshot, largest_files, "test-host", "myapp")
@@ -203,7 +200,7 @@ def test_build_success_facts_has_all_keys():
     assert facts["repo_total_size"] == "-"
 
 
-def test_build_success_facts_with_diff_and_repo():
+def test_build_success_facts_with_diff_and_repo() -> None:
     snapshot = _make_minimal_snapshot()
     largest_files = _make_minimal_largest_files()
     diff_data = _make_minimal_diff_data()
@@ -233,7 +230,7 @@ def test_build_success_facts_with_diff_and_repo():
     assert facts["repo_total_size"] == "12.0 GiB"
 
 
-def test_render_success_template_contains_key_info():
+def test_format_success_html_contains_key_info() -> None:
     snapshot = _make_minimal_snapshot()
     largest_files = _make_minimal_largest_files()
     diff_data = _make_minimal_diff_data()
@@ -246,26 +243,40 @@ def test_render_success_template_contains_key_info():
         diff_data=diff_data,
         repo_stats=repo_stats,
     )
-    text = _render_notify_template("notify_success.md.j2", facts)
+    html = _format_success_html(facts)
 
-    assert "restic backup success" in text
-    assert "test-host" in text
-    assert "abc123de" in text
-    assert "/data" in text
-    assert "1.5 MiB" in text
-    assert "5m30s" in text
-    assert "bigfile.bin" in text
-    assert "changes" in text
-    assert "+2 files" in text
-    assert "-1 files" in text
-    assert "/data/new.log" in text
-    assert "/data/old.tmp" in text
-    assert "repository" in text
-    assert "42 snapshots" in text
-    assert "12.0 GiB" in text
+    assert "<b>restic backup success</b>" in html
+    assert "test-host" in html
+    assert "abc123de" in html
+    assert "/data" in html
+    assert "1.5 MiB" in html
+    assert "5m30s" in html
+    assert "bigfile.bin" in html
+    assert "<b>changes</b>" in html
+    assert "+2 files" in html
+    assert "-1 files" in html
+    assert "/data/new.log" in html
+    assert "/data/old.tmp" in html
+    assert "<b>repository</b>" in html
+    assert "42 snapshots" in html
+    assert "12.0 GiB" in html
 
 
-def test_render_success_template_no_diff():
+def test_format_success_html_escapes_special_characters() -> None:
+    snapshot = _make_minimal_snapshot()
+    snapshot["paths"] = ["/data/<secret>&dir"]
+    largest_files = [{"name": "/data/a&b<c>.bin", "type": "file", "size": 2048}]
+    facts = _build_success_facts(snapshot, largest_files, "host<1>&2", "app<prod>")
+
+    html = _format_success_html(facts)
+    assert "host&lt;1&gt;&amp;2" in html
+    assert "app&lt;prod&gt;" in html
+    assert "/data/&lt;secret&gt;&amp;dir" in html
+    assert "/data/a&amp;b&lt;c&gt;.bin" in html
+    assert "<secret>" not in html
+
+
+def test_format_success_html_no_diff() -> None:
     snapshot = _make_minimal_snapshot()
     largest_files = _make_minimal_largest_files()
     repo_stats = _make_minimal_repo_stats()
@@ -276,21 +287,21 @@ def test_render_success_template_no_diff():
         "myapp",
         repo_stats=repo_stats,
     )
-    text = _render_notify_template("notify_success.md.j2", facts)
+    html = _format_success_html(facts)
 
-    assert "changes" not in text
-    assert "repository" in text
+    assert "changes" not in html
+    assert "repository" in html
 
 
-def test_render_success_no_largest_files():
+def test_format_success_html_no_largest_files() -> None:
     snapshot = _make_minimal_snapshot()
     facts = _build_success_facts(snapshot, [], "test-host", "myapp")
-    text = _render_notify_template("notify_success.md.j2", facts)
+    html = _format_success_html(facts)
 
-    assert "largest files" not in text.lower()
+    assert "largest files" not in html.lower()
 
 
-def test_build_success_facts_applies_diff_limit():
+def test_build_success_facts_applies_diff_limit() -> None:
     snapshot = _make_minimal_snapshot()
     diff_data = _make_minimal_diff_data()
 
@@ -301,16 +312,16 @@ def test_build_success_facts_applies_diff_limit():
     assert zero["diff_changes"] == []
 
 
-def test_render_success_no_tags():
+def test_format_success_html_no_tags() -> None:
     snapshot = _make_minimal_snapshot()
     snapshot["tags"] = []
     facts = _build_success_facts(snapshot, [], "test-host", "myapp")
-    text = _render_notify_template("notify_success.md.j2", facts)
+    html = _format_success_html(facts)
 
-    assert "Tags" not in text
+    assert "Tags" not in html
 
 
-def test_build_failure_facts():
+def test_build_failure_facts() -> None:
     facts = _build_failure_facts("exit 1\nconnection refused", "test-host", "myapp")
 
     assert facts["host"] == "test-host"
@@ -318,73 +329,106 @@ def test_build_failure_facts():
     assert "exit 1" in facts["error"]
 
 
-def test_render_failure_template():
-    facts = _build_failure_facts("exit 1", "test-host", "myapp")
-    text = _render_notify_template("notify_failure.md.j2", facts)
+def test_format_failure_html_and_escaping() -> None:
+    facts = _build_failure_facts("exit 1\n<stderr & failure>", "test-host", "myapp")
+    html = _format_failure_html(facts)
 
-    assert "restic backup failed" in text
-    assert "test-host" in text
-    assert "myapp" in text
-    assert "exit 1" in text
+    assert "<b>restic backup failed</b>" in html
+    assert "test-host" in html
+    assert "myapp" in html
+    assert "<pre>exit 1\n&lt;stderr &amp; failure&gt;</pre>" in html
 
 
-def test_dispatch_formatted_dingtalk():
-    notifier_config = DingTalkNotifyConfig(access_token="tok", secret="sec")
+def test_apprise_html_to_text_downgrade_preserves_multiline_structure() -> None:
+    """Apprise converts our HTML body to clean multi-line text without raw tags."""
+    facts = _build_success_facts(
+        _make_minimal_snapshot(),
+        _make_minimal_largest_files(),
+        "test-host",
+        "myapp",
+        diff_data=_make_minimal_diff_data(),
+        repo_stats=_make_minimal_repo_stats(),
+    )
+    html_body = _format_success_html(facts)
+    plain = convert_between(apprise.NotifyFormat.HTML, apprise.NotifyFormat.TEXT, html_body)
 
-    with patch("restic_profile.notify.DingTalkBot") as bot_cls:
+    assert "<b>" not in plain
+    assert "<li>" not in plain
+    assert "<p>" not in plain
+    lines = [line.strip() for line in plain.splitlines() if line.strip()]
+    assert "restic backup success" in lines
+    assert any(line.startswith("- Host: test-host") for line in lines)
+    assert any(line.startswith("- Data Added: 1.5 MiB") for line in lines)
+
+    fail_html = _format_failure_html(_build_failure_facts("exit 1\ndisk full", "test-host", "myapp"))
+    fail_plain = convert_between(apprise.NotifyFormat.HTML, apprise.NotifyFormat.TEXT, fail_html)
+    assert "<pre>" not in fail_plain
+    assert "exit 1\ndisk full" in fail_plain
+
+
+def test_dispatch_formatted_registers_all_urls_and_notifies() -> None:
+    notifier_config = NotifierConfig(urls=["tgram://123:abc/456", "wecombot://wx-key"])
+
+    with patch("restic_profile.notify.apprise.Apprise") as apprise_cls:
+        apobj = apprise_cls.return_value
+        apobj.add.return_value = True
+        apobj.notify.return_value = True
+
         _dispatch_formatted(
             notifier_config,
-            title="test",
-            markdown="**markdown**",
+            title="Backup Succeeded",
+            html_body="<p>ok</p>",
+            notify_type=apprise.NotifyType.SUCCESS,
         )
-    bot_cls.assert_called_once_with(access_token="tok", secret="sec")
-    bot_cls.return_value.send_markdown.assert_called_once_with("test", "**markdown**")
 
-
-def test_dispatch_formatted_telegram():
-    notifier_config = TelegramNotifyConfig(
-        token="tok",
-        chat_id=12345,
-        timeout=10.0,
-        send_kwargs={"disable_notification": True},
+    assert apobj.add.call_args_list == [
+        (("tgram://123:abc/456",), {}),
+        (("wecombot://wx-key",), {}),
+    ]
+    apobj.notify.assert_called_once_with(
+        title="Backup Succeeded",
+        body="<p>ok</p>",
+        notify_type=apprise.NotifyType.SUCCESS,
+        body_format=apprise.NotifyFormat.HTML,
     )
 
-    with patch("restic_profile.notify.TelegramBot") as bot_cls:
-        _dispatch_formatted(
-            notifier_config,
-            title="test",
-            markdown="**md**",
-        )
-    bot_cls.assert_called_once_with(token="tok", chat_id=12345, timeout=10.0)
-    bot_cls.return_value.send_rich_message.assert_called_once_with(
-        markdown="**md**",
-        disable_notification=True,
-    )
+
+def test_dispatch_formatted_rejects_invalid_url_without_leaking_secret() -> None:
+    secret_url = "invalid://super-secret-token"
+    notifier_config = NotifierConfig(urls=[secret_url])
+
+    with (
+        patch("restic_profile.notify.apprise.Apprise") as apprise_cls,
+        pytest.raises(ValueError, match="URL #1") as exc_info,
+    ):
+        apprise_cls.return_value.add.return_value = False
+        _dispatch_formatted(notifier_config, title="test", html_body="<p>hi</p>")
+
+    assert "super-secret-token" not in str(exc_info.value)
 
 
-def test_dispatch_formatted_wechat():
-    notifier_config = WechatWorkNotifyConfig(key="wx-key")
+def test_dispatch_formatted_raises_when_notify_returns_false() -> None:
+    notifier_config = NotifierConfig(urls=["dingtalk://tok/"])
 
-    with patch("restic_profile.notify.WechatWorkBot") as bot_cls:
-        _dispatch_formatted(
-            notifier_config,
-            title="test",
-            markdown="**md**",
-        )
-    bot_cls.assert_called_once_with(key="wx-key")
-    bot_cls.return_value.send_markdown_v2.assert_called_once_with("**md**")
+    with (
+        patch("restic_profile.notify.apprise.Apprise") as apprise_cls,
+        pytest.raises(RuntimeError, match="Apprise failed"),
+    ):
+        apprise_cls.return_value.add.return_value = True
+        apprise_cls.return_value.notify.return_value = False
+        _dispatch_formatted(notifier_config, title="test", html_body="<p>hi</p>")
 
 
-def test_dispatch_formatted_unsupported_raises_type_error():
+def test_dispatch_formatted_unsupported_raises_type_error() -> None:
     with pytest.raises(TypeError, match="Unsupported notifier config"):
         _dispatch_formatted(
             MagicMock(),  # type: ignore[arg-type]
             title="test",
-            markdown="plain",
+            html_body="plain",
         )
 
 
-def test_query_largest_files_returns_top_n_descending():
+def test_query_largest_files_returns_top_n_descending() -> None:
     stdout = (
         '{"type":"dir","name":"/data","size":0}\n'
         '{"type":"file","name":"/data/small.txt","size":100}\n'
@@ -404,7 +448,7 @@ def test_query_largest_files_returns_top_n_descending():
     assert [f["name"] for f in result] == ["/data/big.bin", "/data/medium.bin"]
 
 
-def test_query_largest_files_zero_limit_skips_subprocess():
+def test_query_largest_files_zero_limit_skips_subprocess() -> None:
     with patch("subprocess.run") as mock_run:
         result = _query_largest_files(
             "snap1",
@@ -417,7 +461,7 @@ def test_query_largest_files_zero_limit_skips_subprocess():
     mock_run.assert_not_called()
 
 
-def test_query_largest_files_handles_oserror():
+def test_query_largest_files_handles_oserror() -> None:
     with patch("subprocess.run", side_effect=OSError("restic missing")):
         result = _query_largest_files(
             "snap1",
@@ -429,16 +473,7 @@ def test_query_largest_files_handles_oserror():
     assert result == []
 
 
-def test_render_notify_template_uses_custom_template_dir(tmp_path: Path):
-    custom = tmp_path / "notify_failure.md.j2"
-    custom.write_text("CUSTOM {{ profile }}: {{ error }}", encoding="utf-8")
-    facts = _build_failure_facts("boom", "host1", "myapp")
-
-    rendered = _render_notify_template("notify_failure.md.j2", facts, template_dir=str(tmp_path))
-    assert rendered == "CUSTOM myapp: boom"
-
-
-def test_query_snapshot_diff_returns_parsed_data():
+def test_query_snapshot_diff_returns_parsed_data() -> None:
     stdout = (
         '{"message_type":"change","path":"/a","modifier":"+"}\n'
         '{"message_type":"change","path":"/b","modifier":"-"}\n'
@@ -454,13 +489,14 @@ def test_query_snapshot_diff_returns_parsed_data():
             global_args=[],
         )
 
+    assert result is not None
     assert len(result["changes"]) == 2
     assert result["changes"][0]["path"] == "/a"
     assert result["changes"][1]["modifier"] == "-"
     assert result["statistics"]["added"]["files"] == 1
 
 
-def test_query_snapshot_diff_nonzero_return():
+def test_query_snapshot_diff_nonzero_return() -> None:
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="diff failed")
         result = _query_snapshot_diff(
@@ -474,7 +510,7 @@ def test_query_snapshot_diff_nonzero_return():
     assert result is None
 
 
-def test_query_snapshot_by_id_returns_single():
+def test_query_snapshot_by_id_returns_single() -> None:
     stdout = json.dumps([_make_minimal_snapshot()])
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout=stdout, stderr="")
@@ -485,11 +521,12 @@ def test_query_snapshot_by_id_returns_single():
             global_args=[],
         )
 
+    assert result is not None
     assert result["short_id"] == "abc123de"
     assert result["parent"]
 
 
-def test_query_snapshot_by_tag_host_returns_latest():
+def test_query_snapshot_by_tag_host_returns_latest() -> None:
     stdout = json.dumps([_make_minimal_snapshot()])
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout=stdout, stderr="")
@@ -504,10 +541,11 @@ def test_query_snapshot_by_tag_host_returns_latest():
     call_args = mock_run.call_args[0][0]
     assert "--latest" in call_args
     assert "--tag" in call_args
+    assert result is not None
     assert result["short_id"] == "abc123de"
 
 
-def test_query_snapshot_nonzero_return():
+def test_query_snapshot_nonzero_return() -> None:
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="query failed")
         result = _query_snapshot(
@@ -520,7 +558,7 @@ def test_query_snapshot_nonzero_return():
     assert result is None
 
 
-def test_query_repo_stats_returns_data():
+def test_query_repo_stats_returns_data() -> None:
     stdout = '{"total_size": 1073741824, "snapshots_count": 5}\n'
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout=stdout, stderr="")
@@ -530,11 +568,12 @@ def test_query_repo_stats_returns_data():
             global_args=[],
         )
 
+    assert result is not None
     assert result["total_size"] == 1073741824
     assert result["snapshots_count"] == 5
 
 
-def test_query_repo_stats_nonzero_return():
+def test_query_repo_stats_nonzero_return() -> None:
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="stats failed")
         result = _query_repo_stats(
@@ -546,7 +585,7 @@ def test_query_repo_stats_nonzero_return():
     assert result is None
 
 
-def test_try_notify_success_no_notifier():
+def test_try_notify_success_no_notifier() -> None:
     profile = MagicMock()
     profile.resolved_notifier = None
 
@@ -559,20 +598,20 @@ def test_try_notify_success_no_notifier():
     )
 
 
-def test_try_notify_failure_no_notifier():
+def test_try_notify_failure_no_notifier() -> None:
     profile = MagicMock()
     profile.resolved_notifier = None
 
     try_notify_failure(profile, "error")
 
 
-def test_try_notify_success_end_to_end_respects_top_files_limit():
+def test_try_notify_success_end_to_end_respects_top_files_limit() -> None:
     repo = Repository(name="r1", repository="rest:https://example.com/", password="secret")
     profile = Profile(
         name="myapp",
         repository_ref="r1",
         resolved_repository=repo,
-        resolved_notifier=DingTalkNotifyConfig(access_token="tok", top_files_limit=1),
+        resolved_notifier=NotifierConfig(urls=["dingtalk://tok/"], top_files_limit=1),
         backup=BackupConfig(sources=["/data"]),
     )
 
@@ -582,8 +621,12 @@ def test_try_notify_success_end_to_end_respects_top_files_limit():
         patch("restic_profile.notify._query_largest_files", return_value=_make_minimal_largest_files()[:1]),
         patch("restic_profile.notify._query_snapshot_diff", return_value=_make_minimal_diff_data()),
         patch("restic_profile.notify._query_repo_stats", return_value=_make_minimal_repo_stats()),
-        patch("restic_profile.notify.DingTalkBot") as bot_cls,
+        patch("restic_profile.notify.apprise.Apprise") as apprise_cls,
     ):
+        apobj = apprise_cls.return_value
+        apobj.add.return_value = True
+        apobj.notify.return_value = True
+
         try_notify_success(
             profile,
             snapshot_id="abc123de",
@@ -592,26 +635,25 @@ def test_try_notify_success_end_to_end_respects_top_files_limit():
             global_args=[],
         )
 
-    bot_cls.return_value.send_markdown.assert_called_once()
-    title, body = bot_cls.return_value.send_markdown.call_args.args
-    assert "myapp" in title
-    assert "/data/new.log" in body
-    assert "/data/old.tmp" not in body
+    apobj.notify.assert_called_once()
+    kwargs = apobj.notify.call_args.kwargs
+    assert "myapp" in kwargs["title"]
+    assert kwargs["notify_type"] == apprise.NotifyType.SUCCESS
+    assert kwargs["body_format"] == apprise.NotifyFormat.HTML
+    assert "/data/new.log" in kwargs["body"]
+    assert "/data/old.tmp" not in kwargs["body"]
 
 
-def test_try_notify_success_swallows_template_errors(
-    tmp_path: Path,
+def test_try_notify_success_swallows_dispatch_errors(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A broken custom template must not fail a succeeded backup."""
-    (tmp_path / "notify_success.md.j2").write_text("{% invalid jinja", encoding="utf-8")
+    """A notifier delivery error must not fail a succeeded backup."""
     repo = Repository(name="r1", repository="rest:https://example.com/", password="secret")
     profile = Profile(
         name="myapp",
         repository_ref="r1",
         resolved_repository=repo,
-        resolved_notifier=DingTalkNotifyConfig(access_token="tok"),
-        resolved_template_dir=str(tmp_path),
+        resolved_notifier=NotifierConfig(urls=["dingtalk://tok/"]),
         backup=BackupConfig(sources=["/data"]),
     )
 
@@ -621,6 +663,10 @@ def test_try_notify_success_swallows_template_errors(
         patch("restic_profile.notify._query_largest_files", return_value=[]),
         patch("restic_profile.notify._query_snapshot_diff", return_value=None),
         patch("restic_profile.notify._query_repo_stats", return_value=None),
+        patch(
+            "restic_profile.notify._dispatch_formatted",
+            side_effect=RuntimeError("network down"),
+        ),
     ):
         try_notify_success(
             profile,
@@ -633,44 +679,32 @@ def test_try_notify_success_swallows_template_errors(
     assert "Failed to send success notification" in caplog.text
 
 
-def test_try_notify_failure_with_notifier():
+def test_try_notify_failure_with_notifier() -> None:
     repo = Repository(name="r1", repository="rest:https://example.com/", password="secret")
     profile = Profile(
         name="myapp",
         repository_ref="r1",
         resolved_repository=repo,
-        resolved_notifier=DingTalkNotifyConfig(access_token="tok"),
+        resolved_notifier=NotifierConfig(urls=["dingtalk://tok/"]),
         backup=BackupConfig(sources=["/data"]),
     )
 
     with (
         patch("restic_profile.notify.socket.gethostname", return_value="test-host"),
-        patch("restic_profile.notify.DingTalkBot") as bot_cls,
+        patch("restic_profile.notify.apprise.Apprise") as apprise_cls,
     ):
-        try_notify_failure(profile, "exit 1")
-    bot_cls.return_value.send_markdown.assert_called_once()
+        apobj = apprise_cls.return_value
+        apobj.add.return_value = True
+        apobj.notify.return_value = True
 
-
-def test_try_notify_failure_swallows_template_errors(
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """A broken custom failure template must not mask the original backup error."""
-    (tmp_path / "notify_failure.md.j2").write_text("{% invalid jinja", encoding="utf-8")
-    repo = Repository(name="r1", repository="rest:https://example.com/", password="secret")
-    profile = Profile(
-        name="myapp",
-        repository_ref="r1",
-        resolved_repository=repo,
-        resolved_notifier=DingTalkNotifyConfig(access_token="tok"),
-        resolved_template_dir=str(tmp_path),
-        backup=BackupConfig(sources=["/data"]),
-    )
-
-    with patch("restic_profile.notify.socket.gethostname", return_value="test-host"):
         try_notify_failure(profile, "exit 1")
 
-    assert "Failed to send failure notification" in caplog.text
+    apobj.notify.assert_called_once()
+    kwargs = apobj.notify.call_args.kwargs
+    assert "myapp" in kwargs["title"]
+    assert kwargs["notify_type"] == apprise.NotifyType.FAILURE
+    assert kwargs["body_format"] == apprise.NotifyFormat.HTML
+    assert "exit 1" in kwargs["body"]
 
 
 def test_try_notify_failure_does_not_mask_error_when_dispatch_fails(
@@ -682,7 +716,7 @@ def test_try_notify_failure_does_not_mask_error_when_dispatch_fails(
         name="myapp",
         repository_ref="r1",
         resolved_repository=repo,
-        resolved_notifier=DingTalkNotifyConfig(access_token="tok"),
+        resolved_notifier=NotifierConfig(urls=["dingtalk://tok/"]),
         backup=BackupConfig(sources=["/data"]),
     )
 

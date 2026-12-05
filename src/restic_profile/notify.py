@@ -8,20 +8,12 @@ import subprocess
 from collections import deque
 from contextlib import contextmanager
 from datetime import datetime
-from pathlib import Path
+from html import escape
 from typing import TYPE_CHECKING, TypedDict
 
-import jinja2
-from chaos_utils.notify.dingtalk import DingTalkBot
-from chaos_utils.notify.telegram import TelegramBot
-from chaos_utils.notify.wechat import WechatWorkBot
+import apprise
 
-from .config import (
-    DingTalkNotifyConfig,
-    NotifierConfig,
-    TelegramNotifyConfig,
-    WechatWorkNotifyConfig,
-)
+from .config import NotifierConfig
 
 if TYPE_CHECKING:
     from .config import Profile
@@ -347,33 +339,6 @@ def _build_success_facts(
     return facts
 
 
-def _load_template_content(
-    template_name: str,
-    *,
-    user_template_dir: str | None = None,
-) -> str:
-    if user_template_dir:
-        user_path = Path(user_template_dir) / template_name
-        if user_path.is_file():
-            logger.debug("Loading notify template: %s", user_path)
-            return user_path.read_text(encoding="utf-8")
-    pkg_path = Path(__file__).resolve().parent / "templates" / template_name
-    logger.debug("Loading built-in notify template: %s", pkg_path)
-    return pkg_path.read_text(encoding="utf-8")
-
-
-def _render_notify_template(
-    template_name: str,
-    facts: dict[str, object],
-    *,
-    template_dir: str | None = None,
-) -> str:
-    content = _load_template_content(template_name, user_template_dir=template_dir)
-    env = jinja2.Environment(autoescape=False, trim_blocks=True, lstrip_blocks=True)
-    template = env.from_string(content)
-    return template.render(**facts)
-
-
 def _build_failure_facts(
     error: str,
     host: str,
@@ -387,29 +352,120 @@ def _build_failure_facts(
     }
 
 
+def _html_section(heading: str, items: list[str]) -> str:
+    """Wrap *heading* and list *items* in semantic HTML compatible with Apprise."""
+    rendered_items = "".join(f"<li>{item}</li>" for item in items)
+    return f"<p><b>{escape(heading)}</b></p><ul>{rendered_items}</ul>"
+
+
+def _format_success_html(facts: dict[str, object]) -> str:
+    """Format backup success *facts* as escaped semantic HTML for Apprise."""
+    overview_lines = [
+        f"Host: <b>{escape(str(facts.get('host', '')))}</b>",
+        f"Snapshot: <b>{escape(str(facts.get('short_id', 'N/A')))}</b> @ {escape(str(facts.get('time', '')))}",
+        f"Profile: <b>{escape(str(facts.get('profile', '')))}</b>",
+    ]
+    tags = facts.get("tags")
+    if isinstance(tags, list) and tags:
+        joined_tags = ", ".join(str(t) for t in tags)
+        overview_lines.append(f"Tags: {escape(joined_tags)}")
+    paths = facts.get("paths")
+    if isinstance(paths, list) and paths:
+        joined_paths = ", ".join(str(p) for p in paths)
+        overview_lines.append(f"Paths: {escape(joined_paths)}")
+
+    stats_lines = [
+        f"Data Added: <b>{escape(str(facts.get('data_added', '0 B')))}</b>",
+    ]
+    duration = str(facts.get("duration", ""))
+    if duration:
+        stats_lines.append(f"Duration: {escape(duration)}")
+
+    sections = [
+        _html_section("restic backup success", overview_lines),
+        _html_section("statistics", stats_lines),
+    ]
+
+    if facts.get("diff_has_parent"):
+        diff_lines = [
+            (
+                f"+{facts.get('diff_added_files', 0)} files, "
+                f"+{facts.get('diff_added_dirs', 0)} dirs "
+                f"({escape(str(facts.get('diff_added_bytes', '0 B')))})"
+            ),
+            (
+                f"-{facts.get('diff_removed_files', 0)} files, "
+                f"-{facts.get('diff_removed_dirs', 0)} dirs "
+                f"({escape(str(facts.get('diff_removed_bytes', '0 B')))})"
+            ),
+        ]
+        changed_files = facts.get("diff_changed_files")
+        if changed_files:
+            diff_lines.append(f"{changed_files} changed")
+        diff_changes = facts.get("diff_changes")
+        if isinstance(diff_changes, list) and diff_changes:
+            for item in diff_changes:
+                if isinstance(item, tuple) and len(item) == 2:
+                    modifier, path = item
+                    diff_lines.append(f"[{escape(str(modifier))}] {escape(str(path))}")
+        sections.append(_html_section("changes", diff_lines))
+
+    repo_line = f"{facts.get('repo_snapshots_count', 0)} snapshots · {escape(str(facts.get('repo_total_size', '-')))}"
+    sections.append(_html_section("repository", [repo_line]))
+
+    largest_files = facts.get("largest_files")
+    if isinstance(largest_files, list) and largest_files:
+        largest_lines = [
+            f"{escape(str(name))} ({escape(str(size))})"
+            for item in largest_files
+            if isinstance(item, tuple) and len(item) == 2
+            for name, size in [item]
+        ]
+        if largest_lines:
+            sections.append(_html_section("largest files", largest_lines))
+
+    return "".join(sections)
+
+
+def _format_failure_html(facts: dict[str, object]) -> str:
+    """Format backup failure *facts* as escaped semantic HTML for Apprise."""
+    header = _html_section(
+        "restic backup failed",
+        [
+            f"Host: <b>{escape(str(facts.get('host', '')))}</b>",
+            f"Profile: <b>{escape(str(facts.get('profile', '')))}</b>",
+            f"Time: {escape(str(facts.get('time', '')))}",
+        ],
+    )
+    error_text = escape(str(facts.get("error", "")))
+    return f"{header}<pre>{error_text}</pre>"
+
+
 def _dispatch_formatted(
     notifier_config: NotifierConfig,
     *,
     title: str,
-    markdown: str,
+    html_body: str,
+    notify_type: apprise.NotifyType = apprise.NotifyType.INFO,
 ) -> None:
-    logger.info("Notify report:\n%s", markdown)
-
-    if isinstance(notifier_config, DingTalkNotifyConfig):
-        bot = DingTalkBot(access_token=notifier_config.access_token, secret=notifier_config.secret)
-        bot.send_markdown(title, markdown)
-    elif isinstance(notifier_config, TelegramNotifyConfig):
-        bot = TelegramBot(
-            token=notifier_config.token,
-            chat_id=notifier_config.chat_id,
-            timeout=notifier_config.timeout,
-        )
-        bot.send_rich_message(markdown=markdown, **notifier_config.send_kwargs)
-    elif isinstance(notifier_config, WechatWorkNotifyConfig):
-        bot = WechatWorkBot(key=notifier_config.key)
-        bot.send_markdown_v2(markdown)
-    else:
+    if not isinstance(notifier_config, NotifierConfig):
         raise TypeError(f"Unsupported notifier config: {type(notifier_config).__name__}")
+
+    logger.info("Notify report:\n%s", html_body)
+
+    apobj = apprise.Apprise()
+    for idx, url in enumerate(notifier_config.urls, start=1):
+        if not apobj.add(url):
+            raise ValueError(f"Apprise rejected notification URL #{idx}")
+
+    delivered = apobj.notify(
+        title=title,
+        body=html_body,
+        notify_type=notify_type,
+        body_format=apprise.NotifyFormat.HTML,
+    )
+    if not delivered:
+        raise RuntimeError("Apprise failed to deliver notification")
 
 
 def try_notify_success(
@@ -482,17 +538,14 @@ def try_notify_success(
             diff_limit=limit,
         )
 
-        markdown = _render_notify_template(
-            "notify_success.md.j2",
-            facts,
-            template_dir=profile.resolved_template_dir or None,
-        )
+        html_body = _format_success_html(facts)
 
         with _inject_notify_env(notifier.env):
             _dispatch_formatted(
                 notifier,
                 title=f"restic Backup Succeeded - {profile.name}",
-                markdown=markdown,
+                html_body=html_body,
+                notify_type=apprise.NotifyType.SUCCESS,
             )
     except Exception:  # notifications are best-effort
         logger.exception("Failed to send success notification for profile %s", profile.name)
@@ -507,18 +560,14 @@ def try_notify_failure(profile: Profile, error_msg: str) -> None:
     try:
         host = socket.gethostname()
         facts = _build_failure_facts(error_msg, host, profile.name)
-
-        markdown = _render_notify_template(
-            "notify_failure.md.j2",
-            facts,
-            template_dir=profile.resolved_template_dir or None,
-        )
+        html_body = _format_failure_html(facts)
 
         with _inject_notify_env(notifier.env):
             _dispatch_formatted(
                 notifier,
                 title=f"restic Backup Failed - {profile.name}",
-                markdown=markdown,
+                html_body=html_body,
+                notify_type=apprise.NotifyType.FAILURE,
             )
     except Exception:  # do not mask the original failure
         logger.exception("Failed to send failure notification for profile %s", profile.name)

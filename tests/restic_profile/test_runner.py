@@ -1450,9 +1450,9 @@ def test_run_backup_hook_failure_notifies_with_non_empty_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Failure notifications for hook failures include the failure message."""
-    from restic_profile.config import DingTalkNotifyConfig
+    from restic_profile.config import NotifierConfig
 
-    hooks_backup_profile.resolved_notifier = DingTalkNotifyConfig(access_token="tok")
+    hooks_backup_profile.resolved_notifier = NotifierConfig(urls=["dingtalk://tok/"])
 
     def fake_run(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
         if args[:2] == ["/bin/sh", "-c"] and args[2] == "echo prevalidate":
@@ -1500,11 +1500,11 @@ def test_run_backup_creates_local_repo_and_extracts_snapshot_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """run_backup() creates local repo dirs and forwards parsed snapshot_id to notify."""
-    from restic_profile.config import DingTalkNotifyConfig
+    from restic_profile.config import NotifierConfig
 
     local_repo = tmp_path / "local-repo"
     backup_profile.resolved_repository.repository = str(local_repo)
-    backup_profile.resolved_notifier = DingTalkNotifyConfig(access_token="tok")
+    backup_profile.resolved_notifier = NotifierConfig(urls=["dingtalk://tok/"])
     backup_profile.retention = None
 
     def fake_run(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:

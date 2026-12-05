@@ -503,7 +503,7 @@ def run_backup(profile: Profile, *, dry_run: bool = False, force_notify: bool = 
             if dry_run:
                 logger.info(
                     "DRY RUN: Would send failure notification via %s",
-                    profile.resolved_notifier.type,
+                    profile.notify_ref or "configured notifier",
                 )
             else:
                 if isinstance(exc, _CommandError):
@@ -626,7 +626,7 @@ def run_backup(profile: Profile, *, dry_run: bool = False, force_notify: bool = 
         if dry_run and not force_notify:
             logger.info(
                 "DRY RUN: Would send success notification via %s",
-                profile.resolved_notifier.type,
+                profile.notify_ref or "configured notifier",
             )
         else:
             try_notify_success(

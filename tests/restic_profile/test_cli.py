@@ -284,9 +284,7 @@ _VALID_TOML_WITH_NOTIFY = """\
 retry_lock = "10m"
 
 [notify.test_bot]
-type = "telegram"
-token = "test-token"
-chat_id = 123456789
+urls = ["tgram://test-token/123456789"]
 
 [repositories.r1]
 repository = "rest:https://backup.example.com/"
@@ -412,24 +410,88 @@ def test_list_empty_profiles_prints_message(tmp_path: Path, capsys: pytest.Captu
     assert "No profiles configured." in capsys.readouterr().out
 
 
-def test_resolve_config_path_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """_resolve_config_path obeys RESTIC_PROFILE_CONFIG, XDG_CONFIG_HOME, and default fallback."""
+def test_check_and_list_support_yaml_yml_and_json(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--check and --list work with .yaml, .yml, and .json config files."""
+    import json
+
+    import yaml
+
+    cfg_data = {
+        "repositories": {"r1": {"repository": "rest:https://backup.example.com/", "password": "secret"}},
+        "profiles": {"myapp": {"repository_ref": "r1", "on_calendar": "daily", "backup": {"sources": ["/data"]}}},
+    }
+
+    for suffix, content in (
+        (".yaml", yaml.safe_dump(cfg_data)),
+        (".yml", yaml.safe_dump(cfg_data)),
+        (".json", json.dumps(cfg_data)),
+    ):
+        cfg_file = tmp_path / f"restic-profile{suffix}"
+        cfg_file.write_text(content, encoding="utf-8")
+
+        main(["--check", "-c", str(cfg_file)])
+        assert "Config is valid." in capsys.readouterr().out
+
+        main(["--list", "-c", str(cfg_file)])
+        out = capsys.readouterr().out
+        assert "myapp" in out
+        assert "type=backup" in out
+
+
+def test_check_invalid_yaml_and_json_syntax_exits_1(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """--check exits 1 cleanly on malformed YAML or JSON."""
+    bad_yaml = tmp_path / "broken.yaml"
+    bad_yaml.write_text("profiles:\n  - [unclosed\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--check", "-c", str(bad_yaml)])
+    assert exc_info.value.code == 1
+    assert caplog.text
+
+    caplog.clear()
+    bad_json = tmp_path / "broken.json"
+    bad_json.write_text("{not valid json", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--check", "-c", str(bad_json)])
+    assert exc_info.value.code == 1
+    assert caplog.text
+
+
+def test_resolve_config_path_precedence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """_resolve_config_path obeys RESTIC_PROFILE_CONFIG, XDG_CONFIG_HOME, system dir, and default fallback."""
+    import restic_profile.cli as cli_mod
     from restic_profile.cli import DEFAULT_CONFIG, _resolve_config_path
 
-    # 1. Explicit RESTIC_PROFILE_CONFIG wins
-    monkeypatch.setenv("RESTIC_PROFILE_CONFIG", str(tmp_path / "custom.toml"))
-    assert _resolve_config_path() == tmp_path / "custom.toml"
+    fake_etc = tmp_path / "etc" / "restic-profile"
+    monkeypatch.setattr(cli_mod, "SYSTEM_CONFIG_DIR", fake_etc)
 
-    # 2. XDG_CONFIG_HOME file used when present
+    # 1. Explicit RESTIC_PROFILE_CONFIG wins (any format)
+    monkeypatch.setenv("RESTIC_PROFILE_CONFIG", str(tmp_path / "custom.yaml"))
+    assert _resolve_config_path() == tmp_path / "custom.yaml"
+
+    # 2. XDG_CONFIG_HOME file used when present (.toml, .yaml, .yml, .json)
     monkeypatch.delenv("RESTIC_PROFILE_CONFIG", raising=False)
     xdg_dir = tmp_path / "xdg"
-    xdg_file = xdg_dir / "restic-profile" / "restic-profile.toml"
-    xdg_file.parent.mkdir(parents=True)
-    xdg_file.write_text("[global]\n", encoding="utf-8")
+    xdg_toml = xdg_dir / "restic-profile" / "restic-profile.toml"
+    xdg_toml.parent.mkdir(parents=True)
+    xdg_toml.write_text("[global]\n", encoding="utf-8")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_dir))
-    assert _resolve_config_path() == xdg_file
+    assert _resolve_config_path() == xdg_toml
 
-    # 3. Empty or relative XDG_CONFIG_HOME falls back to ~/.config, then DEFAULT_CONFIG
+    # When both .yaml and .toml exist in the same dir, .yaml wins with a warning
+    xdg_yaml = xdg_dir / "restic-profile" / "restic-profile.yaml"
+    xdg_yaml.write_text("{}\n", encoding="utf-8")
+    caplog.clear()
+    assert _resolve_config_path() == xdg_yaml
+    assert "Multiple config files found" in caplog.text
+
+    # 3. Empty or relative XDG_CONFIG_HOME falls back to ~/.config, then system dir, then DEFAULT_CONFIG
     fake_home = tmp_path / "home"
     fake_home.mkdir()
     monkeypatch.setenv("HOME", str(fake_home))
@@ -439,8 +501,20 @@ def test_resolve_config_path_precedence(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setenv("XDG_CONFIG_HOME", "relative/path")
     assert _resolve_config_path() == DEFAULT_CONFIG
 
-    # 4. Directory at user config path is not treated as a config file
-    dir_collision = fake_home / ".config" / "restic-profile" / "restic-profile.toml"
+    # 4. System config dir discovery finds .json / .toml / .yaml when XDG has no config
+    fake_etc.mkdir(parents=True)
+    sys_json = fake_etc / "restic-profile.json"
+    sys_json.write_text("{}\n", encoding="utf-8")
+    assert _resolve_config_path() == sys_json
+
+    sys_yaml = fake_etc / "restic-profile.yaml"
+    sys_yaml.write_text("{}\n", encoding="utf-8")
+    assert _resolve_config_path() == sys_yaml
+
+    # 5. Directory at user config path is not treated as a config file
+    sys_json.unlink()
+    sys_yaml.unlink()
+    dir_collision = fake_home / ".config" / "restic-profile" / "restic-profile.yaml"
     dir_collision.mkdir(parents=True)
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     assert _resolve_config_path() == DEFAULT_CONFIG

@@ -5,29 +5,55 @@ import argparse
 import logging
 import os
 import sys
-import tomllib
 from pathlib import Path
 
 import argcomplete
-from chaos_utils.logging import setup_logger
 from pydantic import ValidationError
 
-from .config import Profile, ResticProfileConfig, load_config
+from .config import CONFIG_FILENAMES, Profile, ResticProfileConfig, load_config
 from .runner import WorkflowError, run_profile, run_unlock
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_CONFIG = Path("/etc/restic-profile/restic-profile.toml")
+SYSTEM_CONFIG_DIR = Path("/etc/restic-profile")
+DEFAULT_CONFIG = SYSTEM_CONFIG_DIR / CONFIG_FILENAMES[0]
+_LOGGER_CONFIGURED = False
+
+
+def _setup_logger() -> None:
+    """Configure root logging once for CLI output."""
+    global _LOGGER_CONFIGURED
+    root = logging.getLogger()
+    level = logging.DEBUG if os.environ.get("DEBUG") else logging.INFO
+    root.setLevel(level)
+    if _LOGGER_CONFIGURED:
+        return
+
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    root.addHandler(handler)
+    _LOGGER_CONFIGURED = True
+
+
+def _find_config_in_dir(directory: Path) -> Path | None:
+    """Return the first matching config file in *directory* by format priority."""
+    matches = [directory / name for name in CONFIG_FILENAMES if (directory / name).is_file()]
+    if not matches:
+        return None
+    if len(matches) > 1:
+        logger.warning("Multiple config files found in %s; using %s", directory, matches[0])
+    return matches[0]
 
 
 def _resolve_config_path() -> Path:
     """Return the default config path using XDG search-path precedence.
 
     1. ``RESTIC_PROFILE_CONFIG`` env var (explicit override, no existence check).
-    2. ``$XDG_CONFIG_HOME/restic-profile/restic-profile.toml`` (falls back
-       to ``~/.config`` when ``XDG_CONFIG_HOME`` is unset, empty, or relative;
-       only used when the file exists).
-    3. ``/etc/restic-profile/restic-profile.toml`` (always the final fallback).
+    2. ``$XDG_CONFIG_HOME/restic-profile/restic-profile.{yaml,yml,toml,json}``
+       (falls back to ``~/.config`` when ``XDG_CONFIG_HOME`` is unset, empty,
+       or relative; only used when a matching file exists).
+    3. ``/etc/restic-profile/restic-profile.{yaml,yml,toml,json}``.
+    4. ``DEFAULT_CONFIG`` (final fallback when no file exists).
     """
     env_config = os.environ.get("RESTIC_PROFILE_CONFIG")
     if env_config:
@@ -39,9 +65,11 @@ def _resolve_config_path() -> Path:
     else:
         xdg_base = Path.home() / ".config"
 
-    user_config = xdg_base / "restic-profile" / "restic-profile.toml"
-    if user_config.is_file():
+    if user_config := _find_config_in_dir(xdg_base / "restic-profile"):
         return user_config
+
+    if system_config := _find_config_in_dir(SYSTEM_CONFIG_DIR):
+        return system_config
 
     return DEFAULT_CONFIG
 
@@ -50,7 +78,7 @@ def _load_config_or_exit(config_path: Path) -> ResticProfileConfig:
     """Return the parsed config or exit with a logged error."""
     try:
         return load_config(config_path)
-    except (OSError, tomllib.TOMLDecodeError, ValidationError, ValueError) as exc:
+    except (OSError, ValidationError, ValueError) as exc:
         logger.error("%s", exc)
         sys.exit(1)
 
@@ -107,7 +135,7 @@ def _cmd_unlock(config_path: Path, profile_name: str, *, is_dry_run: bool = Fals
 
 
 def _cmd_check(config_path: Path) -> None:
-    """Validate the TOML config file and print any errors."""
+    """Validate the config file and print any errors."""
     _load_config_or_exit(config_path)
 
     print("Config is valid.")
@@ -151,7 +179,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--check",
         action="store_true",
         default=False,
-        help="Validate the TOML config file and exit",
+        help="Validate the config file (TOML, YAML, or JSON) and exit",
     )
     action_group.add_argument(
         "-U",
@@ -166,7 +194,10 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         metavar="PATH",
-        help="Path to TOML config file (searches $XDG_CONFIG_HOME then /etc/restic-profile if not set)",
+        help=(
+            "Path to config file (.yaml, .yml, .toml, or .json; "
+            "searches $XDG_CONFIG_HOME then /etc/restic-profile if not set)"
+        ),
     )
     parser.add_argument(
         "-n",
@@ -185,7 +216,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     """CLI entry point for restic-profile."""
-    setup_logger("restic_profile")
+    _setup_logger()
     parser = _build_parser()
     argcomplete.autocomplete(parser)
     args = parser.parse_args(argv)
