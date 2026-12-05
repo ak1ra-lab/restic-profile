@@ -42,7 +42,8 @@ ansible-galaxy collection install -r requirements.yml
 ```
 
 Galaxy 会自动解析 `ak1ra_lab.general` 和 `community.general` 依赖。集合要求
-`ansible-core >= 2.19`。
+`ansible-core >= 2.19`。仓库还提供 `meta/execution-environment.yml` 以及
+`ansible-builder` 使用的控制端 `requirements.yml`。
 
 两个 playbook 仍保留在本仓库，并包含在 Galaxy 产物中。需要配合示例 inventory
 目录运行时，克隆仓库：

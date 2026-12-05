@@ -31,7 +31,9 @@ collections:
 ```
 
 Galaxy resolves the `ak1ra_lab.general` and `community.general` dependencies.
-The collection requires `ansible-core >= 2.19`.
+The collection requires `ansible-core >= 2.19`. The repository also ships
+`meta/execution-environment.yml` and the controller-side `requirements.yml`
+used by `ansible-builder`.
 
 The two playbooks remain in this repository and are included in the Galaxy
 artifact. Clone the repo when you want to run them with the example inventory
