@@ -97,6 +97,21 @@ molecule-syntax: collections-install-local
 molecule-list:
     ANSIBLE_HOME="$PWD/.ansible" uv run molecule list
 
+# Scan master and dev git history for leaked secrets with trufflehog
+# (skips private inventory branches such as host_vars/*)
+secret-scan *ARGS:
+    @command -v trufflehog >/dev/null 2>&1 || { echo "trufflehog not found in PATH" >&2; exit 1; }
+    status=0; scanned=0; \
+    for branch in master dev; do \
+        if git show-ref --verify --quiet "refs/heads/$branch"; then \
+            scanned=$((scanned + 1)); \
+            echo "==> Scanning branch: $branch"; \
+            trufflehog git --no-update --no-verification --fail --branch="$branch" {{ARGS}} file://. || status=$?; \
+        fi; \
+    done; \
+    if [ "$scanned" -eq 0 ]; then echo "Neither master nor dev branch exists" >&2; exit 1; fi; \
+    exit "$status"
+
 # Remove build artifacts
 clean:
     rm -rf .ansible/ .molecule/ .tox/ .cache/ .pytest_cache/ .ruff_cache/ dist/ site/ .coverage htmlcov/
